@@ -114,34 +114,41 @@ public class ThreadPoolExecutor {
         if(ValueUtils.isBlank(taskId)){
             throw new RuntimeException("taskId can not be empty");
         }
-        // 如果存在相同taskId的未完成任务，先取消
-        if(futureMap.containsKey(taskId)){
-            if(!taskParams.isForcible()){
-                throw new RuntimeException("taskId " + taskId + " is already exists");
-            }
-            Future<?> future = futureMap.get(taskId);
-            if(future != null){
-                if(!future.isDone()){
-                    future.cancel(true);
+        // 本任务自身的 Future 引用，供结束回调精确移除（避免误删同 taskId 的后续任务）
+        final Future<?>[] selfRef = new Future<?>[1];
+        // 任务是否在被登记到 futureMap 之前就已经结束
+        final boolean[] finished = new boolean[]{false};
+        // 检查-提交-登记 必须原子，否则并发提交同一 taskId 时会出现多个任务同时"成功"
+        synchronized (futureMap){
+            Future<?> existing = futureMap.get(taskId);
+            if(existing != null){
+                if(existing.isDone()){
+                    // 已结束的残留记录，直接清理
+                    futureMap.remove(taskId, existing);
+                }else if(!taskParams.isForcible()){
+                    throw new IllegalStateException("taskId " + taskId + " is already running");
+                }else{
+                    existing.cancel(true);
+                    futureMap.remove(taskId, existing);
                 }
-                futureMap.remove(taskId);
             }
-        }
-        final String[] atomicTaskId = new String[]{taskId};
-        // 提交任务，并设置完成回调
-        Future<R> future = this.pSubmit(runnable, param, taskParams, tId -> {
-            synchronized (atomicTaskId){
-                atomicTaskId[0] = null;
-                futureMap.remove(tId);
-            }
-        });
-        // 将任务添加到管理映射中
-        synchronized (atomicTaskId){
-            if(ValueUtils.isNotBlank(atomicTaskId[0])){
+            // 提交任务，并设置完成回调
+            Future<R> future = this.pSubmit(runnable, param, taskParams, tId -> {
+                synchronized (futureMap){
+                    finished[0] = true;
+                    if(selfRef[0] != null){
+                        // 只移除自己，若 map 中已是其他任务（forcible 覆盖）则不动
+                        futureMap.remove(tId, selfRef[0]);
+                    }
+                }
+            });
+            selfRef[0] = future;
+            // 将任务添加到管理映射中（若任务在此之前已结束，例如 CallerRunsPolicy 同步执行，则不登记）
+            if(!finished[0]){
                 futureMap.put(taskId, future);
             }
+            return future;
         }
-        return future;
     }
 
     /**
@@ -166,6 +173,51 @@ public class ThreadPoolExecutor {
     }
     public <P, R> Future<R> submit(Runnable<P, R> runnable) {
         return this.pSubmit(runnable, null, null, null);
+    }
+
+    /**
+     * <p><b>{@code @description:}</b>
+     * 使用手动指定的 taskId 提交任务（非强制、立即执行）
+     * <br/>若该 taskId 对应的任务仍在执行中，直接抛出异常，不会覆盖已有任务
+     * </p>
+     *
+     * <p><b>{@code @param}</b> <b>taskId</b>
+     * {@link String} 任务唯一标识，不能为空
+     * </p>
+     *
+     * <p><b>{@code @param}</b> <b>runnable</b>
+     * {@link Runnable <P, R>} 可执行任务接口
+     * </p>
+     *
+     * <p><b>{@code @param}</b> <b>param</b>
+     * {@link P} 任务参数
+     * </p>
+     *
+     * <p><b>{@code @return:}</b>{@link Future<R>} 返回Future对象，用于获取任务执行结果</p>
+     *
+     * <p><b>{@code @throws}</b> <b>RuntimeException</b> taskId 为空时抛出</p>
+     * <p><b>{@code @throws}</b> <b>IllegalStateException</b> taskId 对应的任务仍在执行中时抛出</p>
+     *
+     * <p><b>{@code @see}</b> #isTaskRunning(String)</p>
+     */
+    public <P, R> Future<R> submit(String taskId, Runnable<P, R> runnable, P param) {
+        TaskParams taskParams = TaskParams.builder()
+                .taskId(taskId)
+                .forcible(false)
+                .durationSecond(0)
+                .build();
+        return this.submit(taskParams, runnable, param);
+    }
+
+    /**
+     * <p><b>{@code @description:}</b>
+     * 使用手动指定的 taskId 提交无参任务
+     * </p>
+     *
+     * <p><b>{@code @see}</b> #submit(String, Runnable, Object)</p>
+     */
+    public <P, R> Future<R> submit(String taskId, Runnable<P, R> runnable) {
+        return this.submit(taskId, runnable, null);
     }
 
     /**
@@ -270,15 +322,49 @@ public class ThreadPoolExecutor {
      * <p><b>{@code @return:}</b>{@link boolean} true-取消成功，false-任务不存在或已完成</p>
      */
     public boolean cancelTask(String taskId) {
-        Future<?> future = futureMap.get(taskId);
-        if (future != null && !future.isDone()) {
-            boolean cancelled = future.cancel(true);
-            if (cancelled) {
-                futureMap.remove(taskId);
-            }
-            return cancelled;
+        if(ValueUtils.isBlank(taskId)){
+            return false;
         }
-        return false;
+        synchronized (futureMap){
+            Future<?> future = futureMap.get(taskId);
+            if (future != null && !future.isDone()) {
+                boolean cancelled = future.cancel(true);
+                if (cancelled) {
+                    futureMap.remove(taskId, future);
+                }
+                return cancelled;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * <p><b>{@code @description:}</b>
+     * 判断指定 taskId 的任务是否仍在执行中（含排队等待、延迟等待、正在运行）
+     * <br/>任务正常结束、抛异常结束、被取消，或该 taskId 从未提交过，均返回 false
+     * <br/>仅对带 taskId 提交的任务有效，{@link #submit(Runnable, Object)} 简单提交的任务不纳入管理
+     * </p>
+     *
+     * <p><b>{@code @param}</b> <b>taskId</b>
+     * {@link String} 任务ID
+     * </p>
+     *
+     * <p><b>{@code @return:}</b>{@link boolean} true-任务仍在执行中，false-任务不存在或已结束</p>
+     */
+    public boolean isTaskRunning(String taskId) {
+        if(ValueUtils.isBlank(taskId)){
+            return false;
+        }
+        Future<?> future = futureMap.get(taskId);
+        if(future == null){
+            return false;
+        }
+        if(future.isDone()){
+            // 清理已结束的残留记录
+            futureMap.remove(taskId, future);
+            return false;
+        }
+        return true;
     }
 
     /**
