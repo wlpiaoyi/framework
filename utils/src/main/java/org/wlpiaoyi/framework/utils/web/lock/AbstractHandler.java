@@ -13,8 +13,7 @@ import java.util.Map;
  */
 @Slf4j
 abstract class AbstractHandler {
-    private static final ThreadLocal<Map<String, Integer>> THREAD_LOCAL_OBJ = ThreadLocal.withInitial(() ->
-            new HashMap<>());
+    private static final ThreadLocal<Map<String, Integer>> THREAD_LOCAL_OBJ = ThreadLocal.withInitial(HashMap::new);
 
     protected final boolean setLock(Lock lock, long lockExpireTime) {
         boolean isGetLock = false;
@@ -105,7 +104,7 @@ abstract class AbstractHandler {
             boolean continueFlag = true;
             do {
                 if (System.currentTimeMillis() - startTime > timeout) {//尝试超过了设定值之后直接跳出循环
-                    log.debug("lock is time out for lock[" + lock.getId() + "]");
+                    log.debug("lock is time out for lock[{}]", lock.getId());
                     return -1;
                 }
                 if(!this.setLock(lock, lockExpireTime)){

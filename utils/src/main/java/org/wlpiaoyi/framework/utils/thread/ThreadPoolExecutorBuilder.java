@@ -123,6 +123,16 @@ public class ThreadPoolExecutorBuilder {
 
     /**
      * <p><b>{@code @description:}</b>
+     * 设置拒绝策略为 AbortPolicy
+     * </p>
+     */
+    public ThreadPoolExecutorBuilder abortPolicy() {
+        this.handler = new java.util.concurrent.ThreadPoolExecutor.AbortPolicy();
+        return this;
+    }
+
+    /**
+     * <p><b>{@code @description:}</b>
      * 设置拒绝策略为 CallerRunsPolicy
      * </p>
      */
