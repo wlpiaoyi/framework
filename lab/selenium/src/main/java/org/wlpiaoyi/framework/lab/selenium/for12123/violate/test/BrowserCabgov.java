@@ -4,7 +4,9 @@ import com.google.gson.Gson;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openqa.selenium.By;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.Select;
 import org.wlpiaoyi.framework.lab.selenium.for12123.BrowserBase;
 import org.wlpiaoyi.framework.lab.selenium.for12123.violate.excel.ExcelWriter;
 import org.wlpiaoyi.framework.lab.selenium.utils.WebElementUtils;
@@ -165,13 +167,22 @@ public class BrowserCabgov extends BrowserBase {
                     continue;
                 }
 
+                {
+                    var list = webElement.get().findElements(By.xpath("table/tbody/tr"));
+                    if(ValueUtils.isNotBlank(list) && list.size() == 1){
+                        if(WebElementUtils.getValue(webElement.get().findElement(By.xpath("table/tbody/tr/td"))).equals("未查询到违法记录")){
+                            log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele:{}", "没有车辆数据据");
+                            return new ArrayList<>();
+                        }
+                    }
+                }
                 try{
                     WebElement dataNumEle = webElement.get().findElement(By.className("data-nums"));
                     WebElement temp = dataNumEle.findElement(By.xpath("p/span"));
                     pageTotal = Integer.parseInt(temp.getText());
                     log.info("BrowserCabgov.filterItem.while. 获取车辆列表数据总数:{}", pageTotal);
                 }catch (Exception e){
-                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表数据总数");
+                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表数据总数", e);
                     pageTotal = -1;
                 }
 
@@ -179,7 +190,7 @@ public class BrowserCabgov extends BrowserBase {
                     webElements.set(webElement.get().findElements(By.xpath("table/tbody/tr")));
                     Thread.sleep(1000);
                 }catch (Exception e){
-                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele.ex:{}", "table/tbody/tr");
+                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele.ex:{}", "table/tbody/tr" ,e);
                     continue;
                 }
 
@@ -422,12 +433,50 @@ public class BrowserCabgov extends BrowserBase {
                 log.info("BrowserCabgov.openAndLogin.while.click.start. 交通违法查询 userSidebar");
                 WebElementUtils.whileDo((times) -> {
                     try {
+                        // <select class="switch" onchange="changeYwlx(this.value)">
+                        //   <option value="1">非营运机动车信息服务</option>
+                        //   <option value="0">业务办理</option>
+                        // </select>
+                        WebElement selectEle = browser.getDriver()
+                                .findElement(By.id("hello"))
+                                .findElement(By.cssSelector("select.switch"));
+                        Select select = new Select(selectEle);
+                        select.selectByValue("3");
+                        String selected = select.getFirstSelectedOption().getAttribute("value");
+                        log.info("BrowserCabgov.openAndLogin.while.click.end 请选择服务类型 selected:{} times:{}", selected, times);
+                        return "3".equals(selected);
+                    } catch (Exception e) {
+                        log.warn("BrowserCabgov.openAndLogin.while.click.warn. 请选择服务类型", e);
+                    }
+                    return false;
+                }, 4);
+//                WebElementUtils.whileDo((times) -> {
+//                    try {
+//                        // <select class="switch" onchange="changeYwlx(this.value)">
+//                        //   <option value="1">非营运机动车信息服务</option>
+//                        //   <option value="0">业务办理</option>
+//                        // </select>
+//                        WebElement selectEle = browser.getDriver()
+//                                .findElement(By.id("hello"))
+//                                .findElement(By.cssSelector("select.switch"));
+//                        Select select = new Select(selectEle);
+//                        select.selectByValue("3");
+//                        String selected = select.getFirstSelectedOption().getAttribute("value");
+//                        log.info("BrowserCabgov.openAndLogin.while.click.end 请选择服务类型 selected:{} times:{}", selected, times);
+//                        return "3".equals(selected);
+//                    } catch (Exception e) {
+//                        log.warn("BrowserCabgov.openAndLogin.while.click.warn. 请选择服务类型", e);
+//                    }
+//                    return false;
+//                }, 4);
+                WebElementUtils.whileDo((times) -> {
+                    try {
                         WebElementUtils.click(browser, browser.getDriver().findElement(By.id("userSidebar")).findElement(By.id("sidebar_menu_5")));
                         String attValue = browser.getDriver().findElement(By.id("userSidebar")).findElement(By.id("sidebar_menu_5")).getAttribute("class");
                         log.info("BrowserCabgov.openAndLogin.while.click.end 交通违法查询 sidebar_menu_5 times:{}", times);
                         return "active".equals(attValue);
                     } catch (Exception e) {
-                        log.warn("BrowserCabgov.openAndLogin.while.click.warn. 交通违法查询 sidebar_menu_5", e);
+                        log.warn("BrowserCabgov.openAndLogin.while.click.warn. 请选择服务类型", e);
                     }
                     return false;
                 }, 4);
@@ -490,7 +539,11 @@ public class BrowserCabgov extends BrowserBase {
                 }
 
                 try{
-                    String curYear = DateUtils.formatDate(DateUtils.parseDate(LocalDate.now().plusYears(-1)), "YYYY");
+                    int offY = -1;
+//                    if (LocalDate.now().getMonth().getValue() < 6){
+//                        offY = -2;
+//                    }
+                    String curYear = DateUtils.formatDate(DateUtils.parseDate(LocalDate.now().plusYears(offY)), "YYYY");
                     List<WebElement> eles = browser.getDriver().findElements(By.className("datetimepicker-years")).get(0).findElements(By.xpath("table/tbody/tr/td/span"));
                     WebElement curEle = null;
                     for (WebElement ele : eles){
@@ -521,7 +574,12 @@ public class BrowserCabgov extends BrowserBase {
                 }
 
                 try{
-                    WebElementUtils.click(browser,browser.getDriver().findElements(By.className("datetimepicker-months")).get(0).findElements(By.xpath("table/tbody/tr/td/span")).get(5));
+                    int month = LocalDate.now().getMonth().getValue();
+//                    int month = LocalDate.now().getMonth().getValue() - 6;
+//                    if (month <= 0){
+//                        month = 12 + month;
+//                    }
+                    WebElementUtils.click(browser,browser.getDriver().findElements(By.className("datetimepicker-months")).get(0).findElements(By.xpath("table/tbody/tr/td/span")).get(month - 1));
                     Thread.sleep(1000);
                 }catch (Exception e){
                     log.warn("BrowserCabgov.search while error. not fund 违法查询 ele:datetimepicker-months", e);
