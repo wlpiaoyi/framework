@@ -38,7 +38,7 @@ public class BrowserBase {
             "oSEfyPBH55sYcjzGLVqdGN36PeWZ+5DKiT6nrWDzDNOn+IlHJYGYz/hbzFewsTVXzK10IQP9V7TO\n" +
             "oTgPT6MAmB8FlCKfMIBhjbRPzGTY7gi737xqgHyj8pJMu2+Ho8Kg/sUrRwIDAQAB";
 
-    protected final String DATA_PATH = System.getProperty("user.dir") + "/data";
+    protected final String DATA_PATH = System.getProperty("user.dir") + "/.data";
     protected final String CONFIG_PATH = System.getProperty("user.dir") + "/fw_config/selenium";
     @Getter
     protected final Browser browser;
@@ -181,7 +181,8 @@ public class BrowserBase {
                     cookies.add(new Cookie(as[0], as[1]));
                 }
                 this.browser.setCookies(cookies);
-                browser.navigateTo(browserUlr);
+                Thread.sleep(1);
+                browser.refresh();
             }else {
                 log.info("BrowserBase.start cookies is null");
             }

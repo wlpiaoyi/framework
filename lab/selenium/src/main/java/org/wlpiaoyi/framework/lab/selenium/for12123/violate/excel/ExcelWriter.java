@@ -20,11 +20,8 @@ public class ExcelWriter {
         CELL_HEADS.add("违法时间");
         CELL_HEADS.add("违法地点");
         CELL_HEADS.add("违法行为");
-        CELL_HEADS.add("采集单位");
-        CELL_HEADS.add("罚款金额");
-        CELL_HEADS.add("记分值");
-        CELL_HEADS.add("处理时间");
-        CELL_HEADS.add("状态");
+        CELL_HEADS.add("是否处理");
+        CELL_HEADS.add("缴费状态");
     }
 
     /**

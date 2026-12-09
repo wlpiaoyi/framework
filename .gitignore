@@ -49,3 +49,4 @@ port-forwarder/request/target/
 port-forwarder/response/target/
 port-forwarder/utils.socket/target/
 lab/iotda/target/
+.data/

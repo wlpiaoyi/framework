@@ -119,7 +119,14 @@ public class WebElementUtils {
      * <p><b>{@code @author:}</b>wlpiaoyi</p>
      */
     public static List<WebElement> getChildrenByClass(WebElement parentElement, String className) {
-        return parentElement.findElements(By.cssSelector(":scope > ." + className));
+        // ① CSS :scope + 精确 token（推荐，多 class 场景最准）
+         return parentElement.findElements(By.cssSelector(":scope > ." + className));
+        // ④ XPath 直接子 + contains（兼容性最好）
+//        return  parentElement.findElements(By.xpath("./*[contains(@class,'unit-ywgl-stat-info')]"));
+    }
+    public static List<WebElement> getAllChildrenByClass(WebElement parentElement, String className) {
+        // ① CSS :scope + 精确 token（推荐，多 class 场景最准）
+        return parentElement.findElements(By.cssSelector(":scope  ." + className));
     }
 
     /**
@@ -312,6 +319,29 @@ public class WebElementUtils {
         boolean run(int times);
     }
 
+    /**
+     * <p><b>{@code @description:}</b>
+     * <div style='border-radius: 12px; border: 1px solid #e74c3c; padding: 5px; margin-left: 5px; margin-bottom: 5px;'>
+     * 暂停随机时间，500ms 到 2s（含两端）
+     * </div>
+     * </p>
+     *
+     * <p><b>{@code @date:}</b>2026/12/8 16:37</p>
+     * <p><b>{@code @author:}</b>wlpiaoyi</p>
+     * <hr/>
+     */
+    public static void pauseRandom() {
+        pauseRandom(1001, 500);
+    }
+    public static void pauseRandom(int baseT, int randomT) {
+        int sleep = new Random().nextInt(randomT) + baseT;
+        try {
+            Thread.sleep(sleep);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        }
+    }
 
     /**
      * <p><b>{@code @description:}</b>

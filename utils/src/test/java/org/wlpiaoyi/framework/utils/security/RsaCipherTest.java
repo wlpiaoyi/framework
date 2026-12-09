@@ -62,7 +62,8 @@ public class RsaCipherTest {
 //        String localName = "海南省";
 //        String browserUlr = "https://hi.122.gov.cn/views/memrent/vehlist.html";
         String localName = "四川省";
-        String browserUlr = "https://sc.122.gov.cn/views/memrent/vehlist.html";
+//        String browserUlr = "https://sc.122.gov.cn/views/memrent/vehlist.html";
+        String browserUlr = "https://sc.122.gov.cn/web/dwyhhtml#/pageView/index";
         String text = "20270810" + "," + localName + "," + browserUlr;
         System.out.println("text:" + text);
         String eText = new String(
