@@ -25,12 +25,12 @@
       "name": "Redis",
       "host": "10.124.10.61:16379"
     },
-    "16522": {
-      "name": "公司开发电脑Ubuntu",
-      "host": "10.124.10.65:22"
+    "13322": {
+      "name": "公司开发服务器",
+      "host": "10.124.10.33:22"
     },
     "include":[
-      "PJ.request.json"
+      "PJ.request.json","Other.request.json"
     ]
   }
 }
