@@ -60,7 +60,7 @@ public final class ForwardingConsoleDashboard {
     private static final int W_DOWN = 12;
     private static final int W_TOTAL_UP = 10;
     private static final int W_TOTAL_DOWN = 10;
-    private static final int W_PEAK = 6;
+    private static final int W_PEAK = 8;
     private static final int W_ERR = 6;
 
     // 表格总显示宽度 = 内容宽 + 边框竖线（列数 + 1）
@@ -185,7 +185,7 @@ public final class ForwardingConsoleDashboard {
             }
             if (!rows.isEmpty()) {
                 appendTableSep(sb);
-                appendSummaryRow(sb, rows);
+                appendSummaryRow(sb, rows, ForwardingPortStats.snapshotConnectionTotals());
             }
             appendTableBottom(sb);
 
@@ -332,13 +332,12 @@ public final class ForwardingConsoleDashboard {
                 .append('│').append('\n').append(reset);
     }
 
-    private static void appendSummaryRow(StringBuilder sb, List<ForwardingPortStats.Row> rows) {
-        long totalConn = 0;
+    static void appendSummaryRow(StringBuilder sb, List<ForwardingPortStats.Row> rows,
+                                 ForwardingPortStats.ConnectionTotals connections) {
         long totalUp = 0;
         long totalDown = 0;
         long totalErr = 0;
         for (ForwardingPortStats.Row r : rows) {
-            totalConn += r.connections.get();
             totalUp += r.bytesUp.sum();
             totalDown += r.bytesDown.sum();
             totalErr += r.errors.sum();
@@ -351,12 +350,12 @@ public final class ForwardingConsoleDashboard {
                 .append(padRightDisplay(b + "合计" + re, W_NAME)).append('│')
                 .append(padLeftDisplay("", W_PORT)).append('│')
                 .append(padRightDisplay("", W_STATE)).append('│')
-                .append(padLeftDisplay(b + totalConn + re, W_CONN)).append('│')
+                .append(padLeftDisplay(b + connections.active() + re, W_CONN)).append('│')
                 .append(padLeftDisplay("", W_UP)).append('│')
                 .append(padLeftDisplay("", W_DOWN)).append('│')
                 .append(padLeftDisplay(formatBytes(totalUp), W_TOTAL_UP)).append('│')
                 .append(padLeftDisplay(formatBytes(totalDown), W_TOTAL_DOWN)).append('│')
-                .append(padLeftDisplay("", W_PEAK)).append('│')
+                .append(padLeftDisplay(b + connections.peak() + re, W_PEAK)).append('│')
                 .append(padLeftDisplay(b + totalErr + re, W_ERR))
                 .append('│').append('\n');
     }

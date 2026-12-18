@@ -62,6 +62,37 @@ public final class ForwardingPortStats {
 
     /** 按端口索引的统计表 */
     private static final ConcurrentHashMap<Integer, Row> BY_PORT = new ConcurrentHashMap<>();
+    private static final ConnectionCounts CONNECTIONS = new ConnectionCounts();
+
+    record ConnectionTotals(int active, int peak) {}
+
+    /** 按连接事件更新总峰值，不能将各端口在不同时刻的峰值相加。 */
+    static final class ConnectionCounts {
+        private int active;
+        private int peak;
+
+        synchronized void open(Row row) {
+            int current = row.connections.get() + 1;
+            row.peakConnections = Math.max(row.peakConnections, current);
+            row.connections.set(current);
+            peak = Math.max(peak, ++active);
+        }
+
+        synchronized void close(Row row) {
+            if (row.connections.get() > 0) {
+                row.connections.decrementAndGet();
+                active--;
+            }
+        }
+
+        synchronized ConnectionTotals snapshot() {
+            return new ConnectionTotals(active, peak);
+        }
+    }
+
+    static ConnectionTotals snapshotConnectionTotals() {
+        return CONNECTIONS.snapshot();
+    }
 
     private ForwardingPortStats() {
         // 工具类禁止实例化
@@ -118,15 +149,7 @@ public final class ForwardingPortStats {
         if (!ForwardUtils.isLogEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
-                int curr = r.connections.incrementAndGet();
-                // 简单自旋更新峰值
-                int peak;
-                while ((peak = r.peakConnections) < curr) {
-                    if (peak == curr - 1 || r.peakConnections == peak) {
-                        r.peakConnections = curr;
-                        break;
-                    }
-                }
+                CONNECTIONS.open(r);
             }
         }
     }
@@ -136,7 +159,7 @@ public final class ForwardingPortStats {
         if (!ForwardUtils.isLogEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
-                r.connections.updateAndGet(c -> c > 0 ? c - 1 : 0);
+                CONNECTIONS.close(r);
             }
         }
     }
