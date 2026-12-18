@@ -1,0 +1,301 @@
+package org.wlpiaoyi.framework.forwarding.utils.socket;
+
+import org.junit.BeforeClass;
+import org.junit.ClassRule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.wlpiaoyi.framework.utils.socket.IReader;
+import org.wlpiaoyi.framework.utils.socket.IWriter;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.Assert.*;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.REQUEST;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.RESPONSE;
+
+public class ForwardingTlsTest {
+    @ClassRule public static final TemporaryFolder STORES = new TemporaryFolder();
+    private static final String LOOPBACK = "127.0.0.1";
+    private static final String PASSWORD = "test-only-password";
+
+    @BeforeClass
+    public static void generateCertificates() throws Exception {
+        identity("hub", "serverAuth", "SAN=dns:localhost");
+        identity("request", "clientAuth");
+        identity("untrusted", "clientAuth");
+        trust("trusted-request", "request");
+        trust("trusted-hub", "hub");
+        trust("wrong-trust", "untrusted");
+    }
+
+    @Test
+    public void onlyAuthenticatedHubTrafficCanReachTheTarget() throws Exception {
+        var readers = new AtomicInteger();
+        var targetConnections = new AtomicInteger();
+        try (var target = new ForwardingTransport(1, 1);
+             var hub = new ForwardingTransport(1, 1);
+             var request = new ForwardingTransport(1, 1)) {
+            int targetPort = target.listen(0, 0, session -> new Reader() {
+                @Override public int begin(int id, String host, int port) {
+                    targetConnections.incrementAndGet();
+                    return 1;
+                }
+            }, () -> {}, () -> {}).port();
+            int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 1500),
+                    session -> {
+                        readers.incrementAndGet();
+                        return proxy(session, LOOPBACK, targetPort, null);
+                    }, () -> {}, () -> {}).port();
+
+            var noCertificate = SSLContext.getInstance("TLSv1.3");
+            var trustManager = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            try (var input = Files.newInputStream(store("trusted-hub"))) {
+                var store = KeyStore.getInstance("PKCS12");
+                store.load(input, PASSWORD.toCharArray());
+                trustManager.init(store);
+            }
+            noCertificate.init(null, trustManager.getTrustManagers(), null);
+            try (var socket = (SSLSocket) noCertificate.getSocketFactory().createSocket()) {
+                assertRejected(socket, hubPort);
+            }
+            await(() -> hub.activeSessions() == 0);
+            try (var socket = tls(REQUEST, "untrusted", "trusted-hub", 3000).newClientSocket()) {
+                assertRejected(socket, hubPort);
+            }
+            await(() -> hub.activeSessions() == 0);
+            try (var plain = localClient(hubPort)) {
+                plain.getOutputStream().write("not a TLS connection".getBytes(StandardCharsets.US_ASCII));
+                assertTlsListenerClosed(plain);
+            }
+            await(() -> hub.activeSessions() == 0);
+            try (var idle = localClient(hubPort)) {
+                await(() -> hub.activeSessions() == 1);
+                assertTlsListenerClosed(idle);
+            }
+            await(() -> hub.activeSessions() == 0);
+            assertEquals(0, readers.get());
+            assertEquals(0, targetConnections.get());
+
+            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000);
+            int requestPort = request.listen(0, 0, session -> proxy(session, "localhost", hubPort, requestTls),
+                    () -> {}, () -> {}).port();
+            try (var client = localClient(requestPort)) {
+                for (int value : new int[]{18, 123, 221}) {
+                    client.getOutputStream().write(value);
+                    assertEquals(value, client.getInputStream().read());
+                }
+                assertEquals(1, readers.get());
+                assertEquals(1, targetConnections.get());
+            }
+            await(() -> hub.activeSessions() == 0 && request.activeSessions() == 0);
+        }
+    }
+
+    @Test
+    public void rejectsWrongHubAddressAndUntrustedHubBeforeForwarding() throws Exception {
+        var readers = new AtomicInteger();
+        try (var hub = new ForwardingTransport(1, 1);
+             var request = new ForwardingTransport(1, 1)) {
+            int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 3000),
+                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+            var trusted = tls(REQUEST, "request", "trusted-hub", 3000);
+            var wrongTrust = tls(REQUEST, "request", "wrong-trust", 3000);
+            for (int port : new int[]{
+                    request.listen(0, 0, s -> proxy(s, LOOPBACK, hubPort, trusted), () -> {}, () -> {}).port(),
+                    request.listen(0, 0, s -> proxy(s, "localhost", hubPort, wrongTrust), () -> {}, () -> {}).port()}) {
+                try (var client = localClient(port)) {
+                    assertClosed(client);
+                }
+                await(() -> request.activeSessions() == 0 && hub.activeSessions() == 0);
+            }
+            assertEquals(0, readers.get());
+        }
+    }
+
+    @Test
+    public void outboundHandshakeTimeoutClosesAndReleasesSession() throws Exception {
+        try (var silentHub = new ServerSocket(0, 10, InetAddress.getByName(LOOPBACK));
+             var request = new ForwardingTransport(1, 1)) {
+            silentHub.setSoTimeout(5000);
+            var credentials = tls(REQUEST, "request", "trusted-hub", 500);
+            int port = request.listen(0, 0,
+                    session -> proxy(session, "localhost", silentHub.getLocalPort(), credentials),
+                    () -> {}, () -> {}).port();
+            try (var client = localClient(port); var ignored = silentHub.accept()) {
+                assertClosed(client);
+            }
+            await(() -> request.activeSessions() == 0);
+        }
+    }
+
+    @Test
+    public void missingCredentialsOrInvalidTimeoutsFailClosed() throws Exception {
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of(), RESPONSE, name -> PASSWORD));
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(
+                Map.of("tls", Map.of("enabled", true)), RESPONSE, name -> PASSWORD));
+        var settings = Map.of("keyStore", store("request").toString(), "trustStore", store("trusted-hub").toString(),
+                "keyStorePasswordEnv", "KEY_PASSWORD", "trustStorePasswordEnv", "TRUST_PASSWORD");
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), REQUEST, name -> null));
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), REQUEST, name -> "wrong"));
+        assertThrows(IOException.class, () -> tls(RESPONSE, "hub", "request", 1000));
+        assertThrows(IOException.class, () -> tls(RESPONSE, "trusted-hub", "trusted-request", 1000));
+        assertThrows(IOException.class, () -> tls(REQUEST, "request", "trusted-hub", 0));
+    }
+
+    @Test
+    public void onlyExplicitBooleanFalseDisablesTlsAndSkipsCredentialLoading() throws Exception {
+        for (var side : ForwardUtils.ConfigSide.values()) {
+            var disabled = ForwardingTls.fromConfig(Map.of("tls", Map.of("enabled", false)), side,
+                    name -> { throw new AssertionError("TLS is disabled: password lookup should not occur"); });
+            assertTrue(disabled.isEmpty());
+            assertThrows(IOException.class, () -> ForwardingTls.fromConfig(
+                    Map.of("tls", Map.of("enabled", "false")), side, name -> PASSWORD));
+        }
+    }
+
+    private static Reader proxy(ForwardingTransport.Session session, String host, int port, ForwardingTls tls) {
+        return new Reader() {
+            private IWriter onward;
+
+            @Override
+            public int read(IWriter caller, int id, byte[] bytes, int length) {
+                if (onward == null) {
+                    Reader echoBack = new Reader() {
+                        @Override public int read(IWriter writer, int channel, byte[] reply, int count) {
+                            caller.write(channel, reply, count);
+                            return 0;
+                        }
+                    };
+                    try {
+                        onward = tls == null ? session.connect(host, port, echoBack)
+                                : session.connectTls(host, port, echoBack, tls);
+                    } catch (IOException e) {
+                        return -1;
+                    }
+                }
+                if (length != 0) onward.write(id, bytes, length);
+                return 0;
+            }
+        };
+    }
+
+    private static class Reader implements IReader {
+        @Override public int begin(int id, String host, int port) { return 1; }
+        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+            if (len != 0) writer.write(id, bytes, len);
+            return 0;
+        }
+        @Override public void end(int id) {}
+        @Override public void error(int id, Exception failure) {}
+    }
+
+    private static ForwardingTls tls(ForwardUtils.ConfigSide side, String key, String trust, int timeout) throws IOException {
+        return ForwardingTls.fromConfig(Map.of("tls", Map.of(
+                "keyStore", store(key).toString(), "keyStorePasswordEnv", "KEY_PASSWORD",
+                "trustStore", store(trust).toString(), "trustStorePasswordEnv", "TRUST_PASSWORD",
+                "handshakeTimeoutMillis", timeout)), side, name -> PASSWORD).orElseThrow();
+    }
+
+    private static Socket localClient(int port) throws IOException {
+        var socket = new Socket(LOOPBACK, port);
+        socket.setSoTimeout(5000);
+        return socket;
+    }
+
+    private static void assertRejected(SSLSocket socket, int port) throws IOException {
+        socket.setSoTimeout(5000);
+        socket.connect(new InetSocketAddress("localhost", port));
+        try {
+            socket.startHandshake();
+            // In TLS 1.3 the peer's authentication alert may arrive just after startHandshake returns.
+            socket.getOutputStream().write(37);
+            assertClosed(socket);
+        } catch (SocketTimeoutException e) {
+            throw e;
+        } catch (IOException expected) {
+            assertNotNull(expected);
+        }
+    }
+
+    private static void assertClosed(Socket socket) throws IOException {
+        try {
+            assertEquals(-1, socket.getInputStream().read());
+        } catch (SocketTimeoutException e) {
+            throw e;
+        } catch (java.net.SocketException expected) {
+            assertNotNull(expected);
+        }
+    }
+
+    private static void assertTlsListenerClosed(Socket socket) throws IOException {
+        try {
+            // A plain socket may see a TLS alert record before the connection is closed.
+            byte[] alert = socket.getInputStream().readNBytes(64);
+            assertTrue(alert.length < 64);
+        } catch (SocketTimeoutException e) {
+            throw e;
+        } catch (java.net.SocketException expected) {
+            assertNotNull(expected);
+        }
+    }
+
+    private static void await(BooleanSupplier done) throws InterruptedException {
+        long end = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!done.getAsBoolean() && System.nanoTime() < end) Thread.sleep(10);
+        assertTrue("Expected state was not reached", done.getAsBoolean());
+    }
+
+    private static Path store(String name) {
+        return STORES.getRoot().toPath().resolve(name + ".p12");
+    }
+
+    private static void identity(String name, String usage, String... extensions) throws Exception {
+        var args = new ArrayList<>(List.of("-genkeypair", "-alias", name, "-dname", "CN=" + name,
+                "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "2", "-ext", "EKU=" + usage,
+                "-keystore", store(name).toString(), "-storetype", "PKCS12", "-storepass", PASSWORD));
+        for (String extension : extensions) args.addAll(List.of("-ext", extension));
+        keytool(args);
+    }
+
+    private static void trust(String name, String certificate) throws Exception {
+        String file = STORES.getRoot().toPath().resolve(name + ".cer").toString();
+        keytool(List.of("-exportcert", "-alias", certificate, "-keystore", store(certificate).toString(),
+                "-storepass", PASSWORD, "-file", file));
+        keytool(List.of("-importcert", "-noprompt", "-alias", certificate, "-file", file,
+                "-keystore", store(name).toString(), "-storetype", "PKCS12", "-storepass", PASSWORD));
+    }
+
+    private static void keytool(List<String> args) throws Exception {
+        String executable = System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool";
+        var command = new ArrayList<String>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", executable).toString());
+        command.addAll(args);
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        if (!process.waitFor(20, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            fail("keytool timed out");
+        }
+        assertEquals(new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8), 0, process.exitValue());
+    }
+}

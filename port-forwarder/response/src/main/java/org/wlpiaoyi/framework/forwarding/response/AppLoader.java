@@ -6,7 +6,7 @@ import java.io.IOException;
 
 /**
  * response 模块的入口类（JVM 启动主类）。
- * 从 {@code fw_config/forwarding/response.json} 读取监听端口并启动服务。
+ * 从 {@code fw_config/forwarding/response.json} 读取监听和 TLS 配置并启动服务。
  */
 public class AppLoader {
 
@@ -17,8 +17,7 @@ public class AppLoader {
      */
     public static void main(String[] args) throws IOException {
         ForwardUtils.loadMap(ForwardUtils.ConfigSide.RESPONSE);
-        int port = ForwardUtils.getResponseListenPort();
-        try (Server server = new Server(port)) {
+        try (Server server = new Server()) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close, "fw-response-shutdown"));
             server.run();
         } catch (InterruptedException e) {

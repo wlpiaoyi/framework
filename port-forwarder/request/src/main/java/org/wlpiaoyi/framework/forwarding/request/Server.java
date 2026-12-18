@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingConsoleDashboard;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTls;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.utils.MapUtils;
 
@@ -27,22 +28,24 @@ public class Server implements AutoCloseable {
     private final ForwardingTransport transport = ForwardingTransport.fromConfig();
 
     /** 每个监听端口独立 accept，所有端口共享本进程的转发配额。 */
-    public void run() {
+    public void run() throws IOException {
+        var hub = ForwardUtils.getHubEndpoint();
+        var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.REQUEST);
         // 若处于静默模式，初始化端口统计并启动控制台监控面板
         if (!ForwardUtils.isLogEnabled()) {
             ForwardingPortStats.initFromDict();
             ForwardingConsoleDashboard.start();
         }
         int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
-        log.info("[fw-req] bootstrap hub={} listenEntries={} buffer={}B timeout={}s",
-                ForwardUtils.getResponseServerAddress(), ForwardUtils.getDict().size(),
+        log.info("[fw-req] bootstrap hub={} transport={} listenEntries={} buffer={}B timeout={}s",
+                ForwardUtils.getResponseServerAddress(), tls.isPresent() ? "mTLS" : "TCP (no mTLS)", ForwardUtils.getDict().size(),
                 ForwardUtils.BUFF_CACHE_SIZE, timeOut);
 
         ForwardUtils.getDict().forEach((k, v) -> {
             int port = Integer.parseInt(k.toString());
             try {
                 String target = ForwardUtils.getRequestServerAddress(port);
-                transport.listen(port, timeOut, session -> new ServerReader(port, session),
+                transport.listen(port, timeOut, session -> new ServerReader(port, session, hub, tls),
                         () -> {
                             ForwardingPortStats.markListenRunning(port);
                             log.info("[fw-req] listen port={} -> target {}", port, target);

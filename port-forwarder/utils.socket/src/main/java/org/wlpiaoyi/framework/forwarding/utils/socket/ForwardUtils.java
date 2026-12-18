@@ -4,6 +4,7 @@ import lombok.Getter;
 import org.wlpiaoyi.framework.utils.MapUtils;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -63,6 +64,38 @@ public class ForwardUtils {
      */
     public static String getResponseServerAddress() {
         return MapUtils.getString(CONFIG_MAP, "host");
+    }
+
+    /** Keeps the configured hostname intact for TLS endpoint identification. */
+    public static InetSocketAddress getHubEndpoint() throws IOException {
+        String address = getResponseServerAddress();
+        if (address != null) {
+            int split = address.lastIndexOf(':');
+            if (split > 0) {
+                String host = address.substring(0, split);
+                boolean bracketed = host.startsWith("[") && host.endsWith("]");
+                if (bracketed) host = host.substring(1, host.length() - 1);
+                if (!host.isBlank() && host.chars().noneMatch(Character::isWhitespace)
+                        && host.indexOf('[') < 0 && host.indexOf(']') < 0 && (bracketed || host.indexOf(':') < 0)) {
+                    try {
+                        int port = Integer.parseInt(address.substring(split + 1));
+                        if (port >= 1 && port <= 65535) return InetSocketAddress.createUnresolved(host, port);
+                    } catch (NumberFormatException ignored) {
+                        // Report the configuration field below.
+                    }
+                }
+            }
+        }
+        throw new IOException("Expected host:port or [IPv6]:port in " + ConfigSide.REQUEST.path);
+    }
+
+    public static InetSocketAddress getResponseBindEndpoint() throws IOException {
+        if (!(CONFIG_MAP.get("bindAddress") instanceof String host) || host.isBlank()) {
+            throw new IOException("Expected an explicit bindAddress in " + ConfigSide.RESPONSE.path);
+        }
+        var address = new InetSocketAddress(host, getResponseListenPort());
+        if (address.isUnresolved()) throw new IOException("Cannot resolve bindAddress in " + ConfigSide.RESPONSE.path);
+        return address;
     }
 
     /** 获取 response.json 中的监听端口。 */

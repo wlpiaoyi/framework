@@ -12,6 +12,7 @@
 - `response/AppLoader.java` 只从 `host` 配置读取端口。底层 `SocketServer` 使用 `new ServerSocket(port)`，未限定绑定地址；配置 `127.0.0.1` 不代表 Hub 只在回环接口监听。可达性仍取决于实际部署的防火墙与网络配置。
 - **影响**：能连接 Hub 的未授权客户端可能借 Hub 访问它可达的内部服务。
 - **整改**：让 Hub 显式绑定所需接口，并限制可连接来源；在解析转发请求或建立出站连接前验证客户端身份。未通过认证的连接不进入转发流程。
+- **修复方案**：[Hub 客户端身份验证（TLS 1.3 mTLS）](solutions/hub-client-authentication-solution.md)。
 
 ## 2. 严重：回程流量对持有公钥的一方不保密
 

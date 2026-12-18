@@ -6,6 +6,7 @@ import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 
+import javax.net.ssl.SSLSocket;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -13,14 +14,18 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -32,6 +37,7 @@ public final class ForwardingTransport implements AutoCloseable {
     public static final int DEFAULT_MAX_SESSIONS = 128;
 
     private final ExecutorService io;
+    private final ScheduledThreadPoolExecutor handshakeDeadlines;
     private final Semaphore sessionSlots;
     private final Semaphore outboundSlots;
     private final AtomicLong rejectedSessions = new AtomicLong();
@@ -50,6 +56,9 @@ public final class ForwardingTransport implements AutoCloseable {
             throw new IllegalArgumentException("Connection limits must be positive");
         }
         io = Executors.newThreadPerTaskExecutor(threadFactory);
+        handshakeDeadlines = new ScheduledThreadPoolExecutor(1,
+                Thread.ofPlatform().daemon().name("fw-tls-deadline-", 0).factory());
+        handshakeDeadlines.setRemoveOnCancelPolicy(true);
         sessionSlots = new Semaphore(maxSessions);
         outboundSlots = new Semaphore(maxOutboundSockets);
     }
@@ -70,15 +79,42 @@ public final class ForwardingTransport implements AutoCloseable {
 
     public Listener listen(int port, int timeoutSeconds, Function<Session, IReader> readerFactory,
                            Runnable onBound, Runnable onStopped) throws IOException {
+        return listen(new InetSocketAddress(port), timeoutSeconds, readerFactory, onBound, onStopped);
+    }
+
+    public Listener listen(InetSocketAddress address, int timeoutSeconds, Function<Session, IReader> readerFactory,
+                           Runnable onBound, Runnable onStopped) throws IOException {
         int timeoutMillis = Math.multiplyExact(timeoutSeconds, 1000);
         if (timeoutMillis < 0) throw new IllegalArgumentException("Read timeout must not be negative");
-        var listener = new ServerSocket(port);
+        var listener = new ServerSocket();
+        try {
+            listener.bind(address);
+        } catch (IOException | RuntimeException | Error e) {
+            closeSocket(listener);
+            throw e;
+        }
+        return startListener(listener, timeoutMillis, 0, readerFactory, onBound, onStopped);
+    }
+
+    public Listener listenTls(InetSocketAddress address, int timeoutSeconds, ForwardingTls tls,
+                              Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped)
+            throws IOException {
+        int timeoutMillis = Math.multiplyExact(timeoutSeconds, 1000);
+        if (timeoutMillis < 0) throw new IllegalArgumentException("Read timeout must not be negative");
+        return startListener(tls.newListener(address), timeoutMillis, tls.handshakeTimeoutMillis,
+                readerFactory, onBound, onStopped);
+    }
+
+    private Listener startListener(ServerSocket listener, int timeoutMillis, int handshakeTimeoutMillis,
+                                   Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped)
+            throws IOException {
         synchronized (lifecycle) {
             if (!closed) {
                 listeners.add(listener);
                 try {
                     Thread thread = Thread.ofPlatform().daemon(false).name("fw-accept-" + listener.getLocalPort())
-                            .start(() -> accept(listener, timeoutMillis, readerFactory, onBound, onStopped));
+                            .start(() -> accept(listener, timeoutMillis, handshakeTimeoutMillis,
+                                    readerFactory, onBound, onStopped));
                     return new Listener(listener.getLocalPort(), thread);
                 } catch (RuntimeException | Error e) {
                     listeners.remove(listener);
@@ -91,8 +127,8 @@ public final class ForwardingTransport implements AutoCloseable {
         throw new IOException("Forwarding transport is closed");
     }
 
-    private void accept(ServerSocket listener, int timeoutMillis, Function<Session, IReader> readerFactory,
-                        Runnable onBound, Runnable onStopped) {
+    private void accept(ServerSocket listener, int timeoutMillis, int handshakeTimeoutMillis,
+                        Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped) {
         AtomicInteger nextId = new AtomicInteger();
         try {
             onBound.run();
@@ -106,10 +142,14 @@ public final class ForwardingTransport implements AutoCloseable {
                 try {
                     session.startTask(() -> {
                         try {
+                            if (handshakeTimeoutMillis != 0) {
+                                handshake((SSLSocket) socket, handshakeTimeoutMillis);
+                            }
                             socket.setSoTimeout(timeoutMillis);
-                            read(socket, session.id, readerFactory.apply(session), null, true);
+                            read(socket, session.id, readerFactory.apply(session), null, handshakeTimeoutMillis == 0);
                         } catch (IOException e) {
-                            if (!socket.isClosed()) log.warn("[fw-socket] admission failed", e);
+                            log.debug("[fw-socket] admission failed clientId={} cause={}",
+                                    session.id, e.getClass().getSimpleName());
                         }
                     });
                 } catch (RejectedExecutionException e) {
@@ -128,6 +168,35 @@ public final class ForwardingTransport implements AutoCloseable {
             }
             onStopped.run();
         }
+    }
+
+    private void handshake(SSLSocket socket, int timeoutMillis) throws IOException {
+        socket.setSoTimeout(timeoutMillis);
+        // SO_TIMEOUT only bounds each individual read, not the entire handshake.
+        AtomicBoolean finished = new AtomicBoolean();
+        final java.util.concurrent.ScheduledFuture<?> deadline;
+        try {
+            deadline = handshakeDeadlines.schedule(() -> {
+                if (finished.compareAndSet(false, true)) {
+                    Thread.startVirtualThread(() -> closeSocket(socket));
+                }
+            }, timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            throw new IOException("Forwarding transport is closed", e);
+        }
+        try {
+            socket.startHandshake();
+        } catch (IOException e) {
+            if (!finished.compareAndSet(false, true)) {
+                var timeout = new SocketTimeoutException("TLS handshake timed out");
+                timeout.initCause(e);
+                throw timeout;
+            }
+            throw e;
+        } finally {
+            deadline.cancel(false);
+        }
+        if (!finished.compareAndSet(false, true)) throw new SocketTimeoutException("TLS handshake timed out");
     }
 
     private Session admit(Socket socket, int id) {
@@ -176,6 +245,7 @@ public final class ForwardingTransport implements AutoCloseable {
         }
         listenerSnapshot.forEach(ForwardingTransport::closeSocket);
         sessionSnapshot.forEach(Session::close);
+        handshakeDeadlines.shutdownNow();
         io.shutdown();
     }
 
@@ -194,6 +264,15 @@ public final class ForwardingTransport implements AutoCloseable {
 
         /** Called by the inbound reader to open a bounded outbound channel. */
         public IWriter connect(String host, int port, IReader reader) throws IOException {
+            return connect(host, port, reader, null);
+        }
+
+        /** Opens a mutually authenticated outbound Hub channel before handing out a writer. */
+        public IWriter connectTls(String host, int port, IReader reader, ForwardingTls tls) throws IOException {
+            return connect(host, port, reader, java.util.Objects.requireNonNull(tls));
+        }
+
+        private IWriter connect(String host, int port, IReader reader, ForwardingTls tls) throws IOException {
             // Reserve capacity before opening or connecting the socket.
             if (!outboundSlots.tryAcquire()) {
                 recordRejection(rejectedOutbound, "outbound", inbound.getLocalPort());
@@ -203,13 +282,19 @@ public final class ForwardingTransport implements AutoCloseable {
             Socket socket = null;
             boolean registered = false;
             try {
-                socket = new Socket();
+                socket = tls == null ? new Socket() : tls.newClientSocket();
                 synchronized (this) {
                     if (closing) throw new IOException("Forwarding session is closed");
                     outbound.add(socket);
                     registered = true;
                 }
-                socket.connect(new InetSocketAddress(host, port));
+                socket.connect(new InetSocketAddress(host, port), tls == null ? 0 : tls.connectTimeoutMillis);
+                if (tls != null) {
+                    var secureSocket = (SSLSocket) socket;
+                    handshake(secureSocket, tls.handshakeTimeoutMillis);
+                    ForwardingTls.requireServerSan(secureSocket, host);
+                    socket.setSoTimeout(0);
+                }
                 IWriter writer = new SocketWriter(socket);
                 Socket connected = socket;
                 startTask(() -> read(connected, id, reader, writer, false));

@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingLog;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTls;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.RequestMessage;
 import org.wlpiaoyi.framework.utils.socket.IReader;
@@ -11,6 +12,8 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.Optional;
 
 /**
  * request 侧的入站连接读取处理器。
@@ -29,6 +32,8 @@ import java.io.IOException;
 public class ServerReader implements IReader {
 
     private final ForwardingTransport.Session session;
+    private final InetSocketAddress hub;
+    private final Optional<ForwardingTls> tls;
 
     /** 仅由本会话的入站读任务访问。 */
     private IWriter hubWriter;
@@ -42,9 +47,12 @@ public class ServerReader implements IReader {
     /** 当前监听的本地端口号 */
     private final int serverPort;
 
-    public ServerReader(int serverPort, ForwardingTransport.Session session) {
+    public ServerReader(int serverPort, ForwardingTransport.Session session, InetSocketAddress hub,
+                        Optional<ForwardingTls> tls) {
         this.serverPort = serverPort;
         this.session = session;
+        this.hub = hub;
+        this.tls = tls;
     }
 
     /**
@@ -107,14 +115,15 @@ public class ServerReader implements IReader {
             message.setData(null);
         }
 
-        // 解析 response 模块（Hub）地址
-        var hub = ForwardUtils.getResponseServerAddress().split(":");
-        String respHost = hub[0];
-        int respPort = Integer.parseInt(hub[1]);
+        String respHost = hub.getHostString();
+        int respPort = hub.getPort();
 
         if (hubWriter == null) {
             try {
-                hubWriter = session.connect(respHost, respPort, new ClientReader(writer, serverPort));
+                var reader = new ClientReader(writer, serverPort);
+                hubWriter = tls.isPresent()
+                        ? session.connectTls(respHost, respPort, reader, tls.get())
+                        : session.connect(respHost, respPort, reader);
                 log.info("[fw-req] hub-channel-open clientId={} hub={}:{}", clientId, respHost, respPort);
             } catch (IOException e) {
                 ForwardingPortStats.onConnectionError(serverPort);

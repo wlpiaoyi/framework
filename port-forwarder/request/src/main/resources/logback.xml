@@ -34,8 +34,8 @@
         </rollingPolicy>
     </appender>
 
-    <logger name="org.wlpiaoyi.framework.forwarding" level="DEBUG"/>
-    <logger name="org.wlpiaoyi.framework.utils.socket" level="DEBUG"/>
+    <logger name="org.wlpiaoyi.framework.forwarding" level="INFO"/>
+    <logger name="org.wlpiaoyi.framework.utils.socket" level="INFO"/>
 
     <root level="INFO">
         <appender-ref ref="STDOUT"/>

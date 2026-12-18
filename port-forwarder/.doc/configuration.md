@@ -2,12 +2,35 @@
 
 两个进程各自从工作目录读取配置。可以从仓库根目录启动两个 JAR，也可以为它们使用不同的工作目录。
 
-- **request** 读取 `fw_config/forwarding/request.json`：`host` 是要连接的 response 地址（`主机:端口`），`dict` 定义本地监听端口和对应目标，`publicKey` 指向公钥文件。
-- **response** 读取 `fw_config/forwarding/response.json`：`port` 是监听端口，取值 `1–65535`；`privateKey` 指向私钥文件。监听地址行为不变，默认在所有本地地址上监听，不读取 `host` 或 `dict`。
+- **request** 读取 `fw_config/forwarding/request.json`：`host` 是要连接的 response 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标，`publicKey` 指向现有帧加密的公钥文件。
+- **response** 读取 `fw_config/forwarding/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`，`privateKey` 指向现有帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 Hub 的实际监听地址。
 
 两个文件都可独立设置 `logEnabled`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
-升级旧部署时，将原 `config.json` 里的 `host`、`dict` 和 `publicKey` 迁到 request；取原 `host` 的端口作为 response 的 `port`，并将 `privateKey` 迁到 response。其余通用参数按需分别保留。新版不再读取 `config.json`；各端只需部署自己的配置和密钥文件。
+升级旧部署时，将原 `config.json` 里的 `host`、`dict` 和 `publicKey` 迁到 request；取原 `host` 的端口作为 response 的 `port`，并将 `privateKey` 迁到 response。其余通用参数按需分别保留。新版不再读取 `config.json`；两端都需配置以下 TLS 模式。
+
+## Hub 双向 TLS
+
+首次部署见 [Hub 双向 TLS：生成证书和密码](hub-mtls-credentials.md)。
+
+`request.json` 和 `response.json` 的 `tls.enabled` 为布尔值，默认 `true`。两端必须设成一致，修改后重启两端。启用时必须提供下面的 TLS 凭据；缺少配置或握手失败不会自动切回 TCP。
+
+若要显式关闭 mTLS，两端都可以将整个 `tls` 对象改为：
+
+```json
+"tls": { "enabled": false }
+```
+
+关闭后仍使用原有转发帧和 `publicKey` / `privateKey`，但 Hub 不再验证客户端身份，且仍按 `bindAddress` 监听。仅建议在受控网络中使用此模式。
+
+启用时 `tls` 对象的其他字段：
+
+- `keyStore`：包含本端私钥及证书链的 PKCS#12 文件。Hub 证书需要匹配 request 配置的 `host`（DNS 或 IP 的 SAN）；request 证书用于客户端认证。
+- `trustStore`：仅包含对端受信任证书或签发机构的 PKCS#12 文件。Hub 一侧应使用专用于 request 客户端的信任根。
+- `keyStorePasswordEnv` 和 `trustStorePasswordEnv`：保存对应密码的**环境变量名**。示例凭据路径在 Git 忽略的 `fw_config/forwarding/tls/` 下，仓库不提供可用的证书和密码。
+- `handshakeTimeoutMillis`：两端均可选，默认 `5000`；`connectTimeoutMillis`：request 连接 Hub 时可选，默认 `5000`。均为正整数毫秒，与 `timeOut`（入站读取超时）独立。
+
+默认启用时，TLS 配置缺失或无法初始化会阻止进程监听。两种模式只影响 request → Hub；外部应用到 request、Hub 到实际目标仍用原有传输，不需要为目标登记白名单。详见 [Hub 客户端身份验证修复方案](solutions/hub-client-authentication-solution.md)。
 
 ## 按文件拆分 request 转发端口
 

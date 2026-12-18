@@ -41,6 +41,7 @@ lab/document/target/
 fw_config/selenium/chromedriver
 fw_config/selenium/chromedriver
 fw_config/selenium/cur_date.dat
+fw_config/forwarding/tls/
 forwarding/client.socket/target/
 forwarding/response/target/
 forwarding/utils.socket/target/

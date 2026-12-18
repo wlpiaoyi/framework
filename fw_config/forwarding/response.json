@@ -1,6 +1,15 @@
 {
+  "bindAddress": "127.0.0.1",
   "port": 8282,
   "logEnabled": true,
   "timeOut": 3600,
-  "privateKey": "fw_config/forwarding/key.pri"
+  "privateKey": "fw_config/forwarding/key.pri",
+  "tls": {
+    "enabled": true,
+    "keyStore": "fw_config/forwarding/tls/response.p12",
+    "keyStorePasswordEnv": "FW_RESPONSE_KEYSTORE_PASSWORD",
+    "trustStore": "fw_config/forwarding/tls/response-trust.p12",
+    "trustStorePasswordEnv": "FW_RESPONSE_TRUSTSTORE_PASSWORD",
+    "handshakeTimeoutMillis": 5000
+  }
 }
