@@ -6,6 +6,7 @@ import org.wlpiaoyi.framework.utils.ValueUtils;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Random;
 
 /**
@@ -48,7 +49,7 @@ class Message implements Serializable {
 
     /** 消息类型（业务自定义：1=ResponseMessage, 2=RequestMessage） */
     @Getter
-    private byte type;
+    private final byte type;
 
     public Message(byte type) {
         this.type = type;
@@ -58,7 +59,7 @@ class Message implements Serializable {
     /**
      * 检查 key 是否正确（即 key 等于 id 对任一种子取模的结果）。
      *
-     * @return 如果 key 匹配任一种子则返回 true，否则 false
+     * @return key 不匹配任何种子时返回 true
      */
     public boolean checkKey() {
         for (byte seed : SEEDS) {
@@ -88,16 +89,11 @@ class Message implements Serializable {
         return 4;
     }
 
-    /**
-     * 从字节数组读取 len 字段（4 字节，大端序）。
-     *
-     * @param bytes  源字节数组
-     * @param offset 起始偏移量
-     * @return 读取的字节数（始终为 4）
-     */
-    private int readLen(byte[] bytes, int offset) {
-        this.len = (short) ValueUtils.byteToLong(bytes, offset, 4);
-        return 4;
+    static long readFrameLength(byte[] bytes, int offset) {
+        return ((long) (bytes[offset] & 0xFF) << 24)
+                | ((long) (bytes[offset + 1] & 0xFF) << 16)
+                | ((long) (bytes[offset + 2] & 0xFF) << 8)
+                | (bytes[offset + 3] & 0xFF);
     }
 
     /**
@@ -155,26 +151,54 @@ class Message implements Serializable {
         return offset - start;  // 返回总写入字节数
     }
 
-    /**
-     * 从字节数组中解析并填充当前消息对象。
-     * <p>
-     * 此方法按照固定格式依次读取各字段，不依赖 len 字段进行数据校验（len 会被读取，但仅用于记录）。
-     * 如果提供的字节数组数据不足，会抛出 ArrayIndexOutOfBoundsException。
-     * </p>
-     *
-     * @param bytes  源字节数组
-     * @param offset 起始读取偏移量（若为负数则视为 0）
-     * @return 实际读取的字节数（即消息总长度）
-     */
+    /** 兼容直接传入字节数组的调用方；按长度字段限定第一个帧。 */
     public int formatBytes(byte[] bytes, int offset) {
-        if (offset < 0) offset = 0;
-        int start = offset;
+        offset = Math.max(0, offset);
+        requireField(offset, Integer.BYTES, bytes.length, "frame length");
+        long length = readFrameLength(bytes, offset);
+        if (length < headerLength() || length > bytes.length - offset) {
+            throw new IllegalArgumentException("Invalid forwarding frame length: " + length);
+        }
+        return formatBytes(bytes, offset, (int) length);
+    }
 
-        offset += readLen(bytes, offset);        // len (4)
-        offset += readId(bytes, offset);         // id (4)
-        this.key = bytes[offset++];               // key (1)
-        this.type = bytes[offset++];              // type (1)
-        return offset - start;  // 返回实际读取的总字节数
+    /**
+     * 解析一个完整帧的固定头，子类使用同一有效范围解析消息体。
+     * {@code frameLength} 是帧本身的长度，不是数组容量或结束下标。
+     */
+    public int formatBytes(byte[] bytes, int offset, int frameLength) {
+        requireField(offset, frameLength, bytes.length, "frame range");
+        if (frameLength < headerLength() || readFrameLength(bytes, offset) != frameLength) {
+            throw new IllegalArgumentException("Forwarding frame length does not match the supplied range");
+        }
+        if (bytes[offset + headerLength() - 1] != type) {
+            throw new IllegalArgumentException("Unexpected forwarding message type");
+        }
+        this.len = frameLength;
+        offset += Integer.BYTES;
+        offset += readId(bytes, offset);
+        this.key = bytes[offset];
+        return headerLength();
+    }
+
+    static void requireField(int offset, int length, int end, String field) {
+        if (offset < 0 || offset > end || length < 0 || length > end - offset) {
+            throw new IllegalArgumentException("Forwarding " + field + " exceeds the frame boundary");
+        }
+    }
+
+    static int readUnsignedShort(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xFF) << 8) | (bytes[offset + 1] & 0xFF);
+    }
+
+    static byte[] readPayload(byte[] bytes, int offset, int end) {
+        requireField(offset, Short.BYTES, end, "payload length");
+        int length = readUnsignedShort(bytes, offset);
+        offset += Short.BYTES;
+        if (length != end - offset) {
+            throw new IllegalArgumentException("Forwarding payload length does not match the frame boundary");
+        }
+        return length == 0 ? null : Arrays.copyOfRange(bytes, offset, end);
     }
 
     public static int headerLength(){

@@ -49,40 +49,6 @@ public class RequestMessage extends Message implements java.io.Serializable {
     }
 
     /**
-     * 将 host 字段写入字节数组（先写 2 字节长度，再写 UTF-8 字节）。
-     *
-     * @param bytes  目标字节数组
-     * @param offset 起始偏移量
-     * @return 写入的总字节数（2 + 字符串长度）
-     * @throws IllegalArgumentException 如果字符串长度超过 65535
-     */
-    private int writeHost(byte[] bytes, int offset) {
-        byte[] hostBytes = this.host.getBytes(StandardCharsets.UTF_8);
-        int len = hostBytes.length;
-        if (len > 65535) {
-            throw new IllegalArgumentException("Host length exceeds 65535 bytes");
-        }
-        ValueUtils.longToBytes(this.len, bytes, offset, 2);
-        offset += 2;
-        System.arraycopy(hostBytes, 0, bytes, offset, len);
-        return 2 + len;
-    }
-
-    /**
-     * 从字节数组读取 host 字段（先读 2 字节长度，再读相应字节的 UTF-8 字符串）。
-     *
-     * @param bytes  源字节数组
-     * @param offset 起始偏移量
-     * @return 读取的总字节数（2 + 字符串长度）
-     */
-    private int readHost(byte[] bytes, int offset) {
-        int len = (int) ValueUtils.byteToLong(bytes, offset, 2);
-        offset += 2;
-        this.host = new String(bytes, offset, len, StandardCharsets.UTF_8);
-        return 2 + len;
-    }
-
-    /**
      * 将 port 字段写入字节数组（4 字节，大端序）。
      *
      * @param bytes  目标字节数组
@@ -110,16 +76,7 @@ public class RequestMessage extends Message implements java.io.Serializable {
      * 将当前消息对象序列化为字节数组。
      * <p>
      * 完整格式：{@code [Message头(10B)] + [hostLen(2B) + host] + [port(4B)] + [dataLen(2B) + data]}
-     * </p>
-     *
-     * @param bytes  目标字节数组（需保证长度足够）
-     * @param offset 起始写入偏移量（若为负数则视为 0）
-     * @return 实际写入的字节数（即消息总长度）
-     */
-    /**
-     * 将当前消息对象序列化为字节数组。
-     * <p>
-     * 完整格式：{@code [Message头(10B)] + [hostLen(2B) + host] + [port(4B)] + [dataLen(2B) + data]}
+     * 无数据的握手帧省略最后的 {@code dataLen} 和 {@code data}。
      * </p>
      *
      * @param bytes  目标字节数组（需保证长度足够）
@@ -165,37 +122,20 @@ public class RequestMessage extends Message implements java.io.Serializable {
         return offset - start;  // 返回总写入字节数
     }
 
-    /**
-     * 从字节数组中解析并填充当前消息对象。
-     *
-     * @param bytes 源字节数组
-     * @param off   起始读取偏移量（若为负数则视为 0）
-     * @return 实际读取的字节数（即消息总长度）
-     */
     @Override
-    public int formatBytes(byte[] bytes, int off) {
-        if (off < 0) off = 0;
-        int start = off;
-        off += super.formatBytes(bytes, off);
-
-        // 读取 host 长度和内容
-        int hostLen = (int) ValueUtils.byteToLong(bytes, off, 2);
-        off += 2;
+    public int formatBytes(byte[] bytes, int off, int frameLength) {
+        int headerLength = super.formatBytes(bytes, off, frameLength);
+        int end = off + frameLength;
+        off += headerLength;
+        requireField(off, Short.BYTES, end, "host length");
+        int hostLen = readUnsignedShort(bytes, off);
+        off += Short.BYTES;
+        requireField(off, hostLen + Integer.BYTES, end, "host and port");
         this.host = new String(bytes, off, hostLen, StandardCharsets.UTF_8);
         off += hostLen;
+        off += readPort(bytes, off);
 
-        off += readPort(bytes, off);        // port (4)
-
-        // 读取 data 长度和内容
-        this.setData(null);
-        if (bytes.length <= off) return off - start;
-        int dataLen = (int) ValueUtils.byteToLong(bytes, off, 2);
-        if (dataLen == 0) return off - start;
-        off += 2;
-        this.data = new byte[dataLen];
-        for (int i = 0; i < dataLen; i++) {
-            this.data[i] = bytes[off++];
-        }
-        return off - start;  // 返回实际读取的总字节数
+        this.data = off == end ? null : readPayload(bytes, off, end);
+        return frameLength;
     }
 }

@@ -124,7 +124,7 @@ public class ClientReader implements IReader {
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理的起始偏移量
-     * @param len      数组总长度
+     * @param len      本次读取的有效字节数
      * @return 下一帧的起始偏移量；若当前帧不完整返回 0；处理完毕后由外层循环判断是否还有剩余数据
      */
     private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
@@ -146,8 +146,9 @@ public class ClientReader implements IReader {
             }
 
             // 帧已完整，解析 ResponseMessage
+            int frameLength = this.bufferCaches.getFrameLength();
             ResponseMessage message = new ResponseMessage(this.messageId);
-            message.formatBytes(this.bufferCaches.getBuffers(), 0);
+            message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
             byte[] enc = message.getData();
@@ -162,10 +163,12 @@ public class ClientReader implements IReader {
             ForwardingPortStats.addBytesDown(listenPort, data.length);
             this.serverWriter.write(clientId, data, data.length);
 
-            log.debug("[fw-req] hub->client delivered clientId={} respMsgId={} wireDeclaredLen={} encLen={} plainLen={} wireHeadHex={} plainPreviewHex={}",
-                    clientId, message.getId(), message.getLen(), enc.length, data.length,
-                    ForwardingLog.hexPreview(this.bufferCaches.getBuffers(), 0, Math.min(message.getLen(), this.bufferCaches.getBuffers().length), 16),
-                    ForwardingLog.hexPreview(data, 0, data.length, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
+            if (log.isDebugEnabled()) {
+                log.debug("[fw-req] hub->client delivered clientId={} respMsgId={} wireDeclaredLen={} encLen={} plainLen={} wireHeadHex={} plainPreviewHex={}",
+                        clientId, message.getId(), frameLength, enc.length, data.length,
+                        ForwardingLog.hexPreview(this.bufferCaches.getBuffers(), 0, frameLength, 16),
+                        ForwardingLog.hexPreview(data, 0, data.length, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
+            }
             return cOff;
         } finally {
             // 若已处理完一帧，重置缓冲区准备接收下一帧

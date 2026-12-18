@@ -146,7 +146,7 @@ public class ServerReader implements IReader {
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理起始偏移
-     * @param len      数组总长度
+     * @param len      本次读取的有效字节数
      * @return 下一帧起始偏移；若帧不完整返回 0，建连失败返回 -1
      */
     private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
@@ -167,15 +167,16 @@ public class ServerReader implements IReader {
             }
 
             // 帧完整，解析 RequestMessage
+            int frameLength = this.bufferCaches.getFrameLength();
             RequestMessage message = new RequestMessage(this.messageId);
-            message.formatBytes(this.bufferCaches.getBuffers(), 0);
+            message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
             if (log.isDebugEnabled()) {
                 int encN = message.getData() == null ? 0 : message.getData().length;
                 log.debug("[fw-res] request-parsed clientId={} wireMsgId={} wireDeclaredLen={} target={}:{} encPayloadLen={} wireHeadHex={}",
-                        clientId, message.getId(), message.getLen(), message.getHost(), message.getPort(), encN,
-                        ForwardingLog.hexPreview(this.bufferCaches.getBuffers(), 0, Math.min(message.getLen(), this.bufferCaches.getBuffers().length), 16));
+                        clientId, message.getId(), frameLength, message.getHost(), message.getPort(), encN,
+                        ForwardingLog.hexPreview(this.bufferCaches.getBuffers(), 0, frameLength, 16));
             }
 
             // 获取或创建到真实目标的连接

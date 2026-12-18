@@ -46,16 +46,6 @@ public class ResponseMessage extends Message implements Serializable {
      * @param offset 起始写入偏移量（若为负数则视为 0）
      * @return 实际写入的字节数（即消息总长度）
      */
-    /**
-     * 将当前消息对象序列化为字节数组。
-     * <p>
-     * 完整格式：{@code [Message头(10B)] + [dataLen(2B) + data]}
-     * </p>
-     *
-     * @param bytes  目标字节数组（需保证长度足够）
-     * @param offset 起始写入偏移量（若为负数则视为 0）
-     * @return 实际写入的字节数（即消息总长度）
-     */
     public int toBytes(byte[] bytes, int offset) {
         if (offset < 0) offset = 0;
         int start = offset;
@@ -73,28 +63,10 @@ public class ResponseMessage extends Message implements Serializable {
         return offset - start;  // 返回总写入字节数
     }
 
-    /**
-     * 从字节数组中解析并填充当前消息对象。
-     *
-     * @param bytes  源字节数组
-     * @param offset 起始读取偏移量（若为负数则视为 0）
-     * @return 实际读取的字节数（即消息总长度）
-     */
     @Override
-    public int formatBytes(byte[] bytes, int offset) {
-        if (offset < 0) offset = 0;
-        int start = offset;
-        offset += super.formatBytes(bytes, offset);
-        // 读取 data 长度和内容
-        this.setData(null);
-        if (offset >= bytes.length) return offset - start;
-        int dataLen = (int) ValueUtils.byteToLong(bytes, offset, 2);
-        if (dataLen == 0) return offset - start;
-        offset += 2;
-        this.data = new byte[dataLen];
-        for (int i = 0; i < dataLen; i++) {
-            this.data[i] = bytes[offset++];
-        }
-        return offset - start;  // 返回实际读取的总字节数
+    public int formatBytes(byte[] bytes, int offset, int frameLength) {
+        int headerLength = super.formatBytes(bytes, offset, frameLength);
+        this.data = readPayload(bytes, offset + headerLength, offset + frameLength);
+        return frameLength;
     }
 }
