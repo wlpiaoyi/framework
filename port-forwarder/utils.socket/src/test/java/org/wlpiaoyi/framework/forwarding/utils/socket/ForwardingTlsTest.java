@@ -4,10 +4,14 @@ import org.junit.BeforeClass;
 import org.junit.ClassRule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.wlpiaoyi.framework.forwarding.utils.socket.model.BufferCaches;
+import org.wlpiaoyi.framework.forwarding.utils.socket.model.RequestMessage;
+import org.wlpiaoyi.framework.forwarding.utils.socket.model.ResponseMessage;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
@@ -24,8 +28,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.*;
@@ -37,6 +44,9 @@ public class ForwardingTlsTest {
     @ClassRule public static final TemporaryFolder STORES = new TemporaryFolder();
     private static final String LOOPBACK = "127.0.0.1";
     private static final String PASSWORD = "test-only-password";
+    private static final Set<String> TLS_13_AEAD_SUITES = Set.of(
+            "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256",
+            "TLS_AES_128_CCM_SHA256", "TLS_AES_128_CCM_8_SHA256");
 
     @BeforeClass
     public static void generateCertificates() throws Exception {
@@ -46,6 +56,88 @@ public class ForwardingTlsTest {
         trust("trusted-request", "request");
         trust("trusted-hub", "hub");
         trust("wrong-trust", "untrusted");
+    }
+
+    @Test
+    public void v2NegotiatesTls13AeadAndCarriesCompleteFrames() throws Exception {
+        var received = new AtomicReference<RequestMessage>();
+        byte[] upload = new byte[ForwardUtils.BUFF_CACHE_SIZE * 2 + 17];
+        byte[] download = new byte[ForwardUtils.BUFF_CACHE_SIZE + 9];
+        var random = new Random(41);
+        random.nextBytes(upload);
+        random.nextBytes(download);
+
+        try (var hub = new ForwardingTransport(1, 1);
+             var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2), session -> new Reader() {
+                        private final BufferCaches frame = new BufferCaches();
+
+                        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+                            if (frame.loadIfNeed(bytes, 0, len) < 0) return 0;
+                            var request = new RequestMessage(0);
+                            request.formatBytes(frame.getBuffers(), 0, frame.getFrameLength());
+                            received.set(request);
+                            var response = new ResponseMessage(request.getId());
+                            response.setData(download);
+                            byte[] encoded = new byte[ForwardUtils.MAX_CACHE_SIZE];
+                            writer.write(id, encoded, response.toBytes(encoded, 0));
+                            frame.reset();
+                            return 0;
+                        }
+                    }, () -> {}, () -> {}).port();
+
+            socket.setSoTimeout(5000);
+            socket.connect(new InetSocketAddress("localhost", port), 5000);
+            socket.startHandshake();
+            var negotiated = socket.getSession();
+            assertEquals("TLSv1.3", negotiated.getProtocol());
+            assertEquals("port-forwarder/2", socket.getApplicationProtocol());
+            assertTrue(negotiated.getCipherSuite(), TLS_13_AEAD_SUITES.contains(negotiated.getCipherSuite()));
+
+            var request = new RequestMessage(41);
+            request.setHost(LOOPBACK);
+            request.setPort(8080);
+            request.setData(upload);
+            byte[] encoded = new byte[ForwardUtils.MAX_CACHE_SIZE];
+            int requestLength = request.toBytes(encoded, 0);
+            socket.getOutputStream().write(encoded, 0, requestLength);
+
+            var expected = new ResponseMessage(request.getId());
+            expected.setData(download);
+            int responseLength = expected.toBytes(encoded, 0);
+            byte[] reply = socket.getInputStream().readNBytes(responseLength);
+            assertEquals(responseLength, reply.length);
+            var response = new ResponseMessage(0);
+            assertEquals(responseLength, response.formatBytes(reply, 0, reply.length));
+            assertEquals(request.getId(), response.getId());
+            assertArrayEquals(download, response.getData());
+
+            var delivered = received.get();
+            assertNotNull(delivered);
+            assertEquals(requestLength, delivered.getLen());
+            assertEquals(request.getId(), delivered.getId());
+            assertEquals(request.getHost(), delivered.getHost());
+            assertEquals(request.getPort(), delivered.getPort());
+            assertArrayEquals(upload, delivered.getData());
+        }
+    }
+
+    @Test
+    public void v2HubRejectsTls12BeforeCreatingReader() throws Exception {
+        var readers = new AtomicInteger();
+        try (var hub = new ForwardingTransport(1, 1);
+             var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2),
+                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+            socket.setEnabledProtocols(new String[]{"TLSv1.2"});
+            socket.setSoTimeout(5000);
+            socket.connect(new InetSocketAddress("localhost", port), 5000);
+            assertThrows(SSLHandshakeException.class, socket::startHandshake);
+            await(() -> hub.activeSessions() == 0);
+            assertEquals(0, readers.get());
+        }
     }
 
     @Test

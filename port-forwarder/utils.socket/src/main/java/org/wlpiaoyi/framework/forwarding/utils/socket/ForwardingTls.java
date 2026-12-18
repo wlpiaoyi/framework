@@ -6,6 +6,7 @@ import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
@@ -114,10 +115,16 @@ public final class ForwardingTls {
         }
     }
 
-    void requireApplicationProtocol(SSLSocket socket) throws SSLHandshakeException {
+    /** Checks the actual session after the handshake, before exchanging any application frames. */
+    SSLSession verifyNegotiatedSession(SSLSocket socket) throws SSLHandshakeException {
+        var session = socket.getSession();
+        if (!PROTOCOL.equals(session.getProtocol())) {
+            throw new SSLHandshakeException("Hub tunnel requires " + PROTOCOL);
+        }
         if (wireProtocol.alpn != null && !wireProtocol.alpn.equals(socket.getApplicationProtocol())) {
             throw new SSLHandshakeException("Hub tunnel protocol not negotiated: " + wireProtocol.alpn);
         }
+        return session;
     }
 
     SSLServerSocket newListener(InetSocketAddress address) throws IOException {

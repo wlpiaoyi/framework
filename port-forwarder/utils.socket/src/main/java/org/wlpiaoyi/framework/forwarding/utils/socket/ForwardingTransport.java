@@ -143,7 +143,7 @@ public final class ForwardingTransport implements AutoCloseable {
                             if (tls != null) {
                                 var secureSocket = (SSLSocket) socket;
                                 handshake(secureSocket, tls.handshakeTimeoutMillis);
-                                tls.requireApplicationProtocol(secureSocket);
+                                verifyTunnel(secureSocket, tls, session.id);
                             }
                             socket.setSoTimeout(timeoutMillis);
                             read(socket, session.id, readerFactory.apply(session), null, tls == null);
@@ -197,6 +197,15 @@ public final class ForwardingTransport implements AutoCloseable {
             deadline.cancel(false);
         }
         if (!finished.compareAndSet(false, true)) throw new SocketTimeoutException("TLS handshake timed out");
+    }
+
+    private static void verifyTunnel(SSLSocket socket, ForwardingTls tls, int id) throws IOException {
+        var session = tls.verifyNegotiatedSession(socket);
+        if (log.isDebugEnabled()) {
+            log.debug("[fw-socket] tls-negotiated side={} clientId={} wireProtocol={} tlsVersion={} cipherSuite={} alpn={}",
+                    socket.getUseClientMode() ? "request" : "hub", id, tls.wireProtocol(),
+                    session.getProtocol(), session.getCipherSuite(), socket.getApplicationProtocol());
+        }
     }
 
     private Session admit(Socket socket, int id) {
@@ -293,7 +302,7 @@ public final class ForwardingTransport implements AutoCloseable {
                     var secureSocket = (SSLSocket) socket;
                     handshake(secureSocket, tls.handshakeTimeoutMillis);
                     ForwardingTls.requireServerSan(secureSocket, host);
-                    tls.requireApplicationProtocol(secureSocket);
+                    verifyTunnel(secureSocket, tls, id);
                     socket.setSoTimeout(0);
                 }
                 IWriter writer = new SocketWriter(socket);

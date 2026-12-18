@@ -4,3 +4,4 @@
 - [BufferCaches 拆包与粘包修复方案](buffer-caches-frame-decoding-solution.md)
 - [Hub 客户端身份验证修复方案（TLS 1.3 mTLS）](hub-client-authentication-solution.md)
 - [Hub 回程流量保密修复方案](hub-return-traffic-confidentiality-solution.md)
+- [Hub 加密强度与报文完整性修复方案](hub-frame-integrity-solution.md)
