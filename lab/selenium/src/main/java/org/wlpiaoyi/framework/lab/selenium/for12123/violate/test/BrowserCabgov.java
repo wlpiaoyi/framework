@@ -11,10 +11,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
-import org.openqa.selenium.chrome.ChromeDriver;
-import org.openqa.selenium.devtools.DevTools;
-import org.openqa.selenium.devtools.v158.browser.Browser;
-import org.openqa.selenium.devtools.v158.browser.model.DownloadProgress;
+import org.wlpiaoyi.framework.lab.selenium.Browser;
 import org.wlpiaoyi.framework.lab.selenium.for12123.BrowserBase;
 import org.wlpiaoyi.framework.lab.selenium.for12123.DateRangPickerSelector;
 import org.wlpiaoyi.framework.lab.selenium.for12123.violate.excel.ExcelWriter;
@@ -33,8 +30,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.time.LocalDate;
 import java.util.*;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -46,19 +41,25 @@ public class BrowserCabgov extends BrowserBase {
         add("未交款");
     }};
 
-    /** 本次导出下载完成时，Chrome 回传的文件路径 */
-    private final LinkedBlockingQueue<String> downloadedFilePaths = new LinkedBlockingQueue<>();
-    private boolean downloadEventReady = false;
+    private static final String WEB_API = "https://sc.122.gov.cn/web/api";
 
     public BrowserCabgov(int type){
         super(type);
+    }
+    private class DevToolsListenerImpl implements Browser.DevToolsListener {
+
     }
 
 
     public void runBiz(String[] args, List<Map<String, String>> itemsList, List<String> errorCarNos, List<String> noItemCarNos, List<String> unRunCarNos){
         unRunCarNos.clear();
         unRunCarNos.addAll(Arrays.asList(args));
+        int randomBaseTimer = org.wlpiaoyi.framework.lab.selenium.Browser.getAppConfigInt("randomBaseTimer", 5000);
+        int refreshEvery = org.wlpiaoyi.framework.lab.selenium.Browser.getAppConfigInt("refreshEvery", 1);
+        log.info("BrowserCabgov.runBiz. randomBaseTimer:{}, refreshEvery:{}", randomBaseTimer, refreshEvery);
+        int itCount = 0;
         for(String arg : args){
+            itCount++;
             unRunCarNos.remove(arg);
             arg = arg.trim();
             log.info("BrowserCabgov.start for. 获取车牌号:{}", arg);
@@ -67,8 +68,8 @@ public class BrowserCabgov extends BrowserBase {
                     log.warn("BrowserCabgov.start 浏览器已关闭");
                     break;
                 }
-                this.browser.refresh();
-                WebElementUtils.pauseRandom();
+                if (itCount % refreshEvery == 0) this.browser.refresh();
+                WebElementUtils.pauseRandom(randomBaseTimer, Math.max(2000, randomBaseTimer/5));
                 List<Map<String, String>> items = this.search(arg);
                 log.info("BrowserCabgov.start for try. 获取车牌号:{} {} <==================", arg, items.size());
                 if(ValueUtils.isBlank(items)){
@@ -92,6 +93,7 @@ public class BrowserCabgov extends BrowserBase {
     public boolean start(){
         log.info("BrowserCabgov.start in. 启动浏览器");
         if(!super.start()) return false;
+        this.browser.listenBrowser(WEB_API);
         WebElementUtils.pauseRandom(5000, 1000);
         this.openAndLogin();
         WebElementUtils.pauseRandom();
@@ -159,233 +161,6 @@ public class BrowserCabgov extends BrowserBase {
         log.info("writeExcel.end. 输出数据：itemsList.Size:{}", itemsList.size());
     }
 
-//    List<Map<String, String>> filterItem(String value){
-//        log.info("BrowserCabgov.filterItem.start. 获取车牌号:{}", value);
-//        List<Map<String, String>> itemsList = new ArrayList<>();
-//        this.search(value);
-//        int i = 30;
-//        int pageTotal = 0;
-//        int pageIndex = 0;
-//        int itemTotal = 0;
-//        while (i -- > 0){
-//            if(this.browser.isClosed()){
-//                throw new BusinessException("浏览器已关闭");
-//            }
-//            try {
-//                Thread.sleep(1000);
-//                AtomicReference<List<WebElement>> webElements = new AtomicReference<>();
-//                AtomicReference<WebElement> webElement = new AtomicReference<>();
-//                try{
-//                    webElement.set(browser.getDriver().findElement(By.id("violationveh")));
-//                    Thread.sleep(1000);
-//                }catch (Exception e){
-//                    log.warn("BrowserCabgov.filterItem.while. exception 车辆列表 ele:{}", "violationveh");
-//                    continue;
-//                }
-//                if(webElement.get() == null){
-//                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele:{}", "violationveh");
-//                    continue;
-//                }
-//
-//                try{
-//                    WebElement dataNumEle = webElement.get().findElement(By.className("data-nums"));
-//                    WebElement temp = dataNumEle.findElement(By.xpath("p/span"));
-//                    pageTotal = Integer.parseInt(temp.getText());
-//                    log.info("BrowserCabgov.filterItem.while. 获取车辆列表数据总数:{}", pageTotal);
-//                }catch (Exception e){
-//                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表数据总数");
-//                    pageTotal = -1;
-//                }
-//
-//                try{
-//                    webElements.set(webElement.get().findElements(By.xpath("table/tbody/tr")));
-//                    Thread.sleep(1000);
-//                }catch (Exception e){
-//                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele.ex:{}", "table/tbody/tr");
-//                    continue;
-//                }
-//
-//                if(ValueUtils.isBlank(webElements)){
-//                    log.warn("BrowserCabgov.filterItem.while. not fund 车辆列表 ele:{}", "table/tbody/tr");
-//                    continue;
-//                }
-////                WebElement pageNextEle = null;
-//                if(pageTotal < 1 || pageTotal > 10){
-//                    AtomicReference<List<WebElement>> pageEles = new AtomicReference();
-//                    AtomicReference<WebElement> pageELe = new AtomicReference<>();
-//                    WebElementUtils.whileDo((times) -> {
-//                        try{
-//                            pageELe.set(browser.getDriver().findElement(By.id("mypagination1")));
-//                            Thread.sleep(1000);
-//                        }catch (Exception e){
-//                            log.warn("BrowserCabgov.filterItem.while in pages error. 获取翻页控件异常", e);
-//                            return false;
-//                        }
-//                        if(pageELe.get() == null){
-//                            log.warn("BrowserCabgov.filterItem.while in pages error. 未获取翻页控件");
-//                        }
-//                        try{
-//                            pageEles.set(pageELe.get().findElements(By.xpath("ul/li")));
-//                            Thread.sleep(1000);
-//                        }catch (Exception e){
-//                            log.warn("BrowserCabgov.filterItem.while in pages warn. ele:ul/li", e);
-//                            return false;
-//                        }
-//                        return true;
-//                    }, 10);
-//
-//                    if(ValueUtils.isBlank(pageEles) || pageEles.get().size() <= 5){
-//                        log.warn("BrowserCabgov.filterItem.while in pages warn. 获取翻页控件分页异常");
-//                        continue;
-//                    }
-//                    int curPageNum = -1;
-//                    for(WebElement ele : pageEles.get()){
-//                        if("active".equals(ele.getAttribute("class"))){
-//                            curPageNum = Integer.parseInt(ele.getText());
-//                            break;
-//                        }
-//                    }
-//                    if(curPageNum != pageIndex + 1){
-//                        log.warn("BrowserCabgov.filterItem.while warn. 翻页拉取数据失败");
-//                        continue;
-//                    }
-//                }
-//                for(WebElement trEle : webElements.get()){
-//                    itemTotal ++;
-//                    List<WebElement> datas = trEle.findElements(By.xpath("td"));
-//                    String plateNo = WebElementUtils.getValue(datas.get(0));
-//                    if(!value.equals(plateNo.substring(1))){
-//                        throw new BusinessException("车牌号不一致");
-//                    }
-//                    String items = "";
-//                    for (WebElement data : datas){
-//                        try{
-//                            items += data.getText() + "|";
-//                        }catch (Exception e){
-//                            items += "|";
-//                        }
-//                    }
-//                    {
-//                        String dtype = datas.get(6).getText();
-//                        if(!itemTypes.contains(dtype)){
-//                            log.info("BrowserCabgov.filterItem.while. continue-{}.:{}", dtype, items);
-//                            continue;
-//                        }
-//                        log.info("BrowserCabgov.filterItem.while. doing-{}.:{}", dtype, items);
-//                    }
-//
-//                    Map<String, String> item;
-//                    if(type == 0){
-//                        try{
-//                            Thread.sleep(500);
-//                            log.info("BrowserCabgov.filterItem.while. click detail view.a.begin");
-//                            WebElementUtils.click(browser, datas.get(7).findElement(By.xpath("a")));
-//                            log.info("BrowserCabgov.filterItem.while. click detail view.a.end");
-//                        }catch (Exception e){
-//                            throw e;
-//                        }
-//                        Thread.sleep(2000);
-//                        i = 30;
-//                        item = this.getDetailInfo();
-//                        item.put("状态", WebElementUtils.getValue(datas.get(4)) + "|" + WebElementUtils.getValue(datas.get(6)));
-//                    }else{
-//                        log.info("BrowserCabgov.filterItem.while. set list item begin");
-//                        item = new HashMap<>();
-//                        item.put("号牌号码", WebElementUtils.getValue(datas.get(0)));
-//                        item.put("违法时间", WebElementUtils.getValue(datas.get(1)));
-//                        item.put("违法地点", WebElementUtils.getValue(datas.get(2)));
-//                        item.put("违法行为", WebElementUtils.getValue(datas.get(3)));
-//                        item.put("采集单位", "");
-//                        item.put("罚款金额", "");
-//                        item.put("记分值", "");
-//                        item.put("处理时间", WebElementUtils.getValue(datas.get(5)));
-//                        item.put("状态", WebElementUtils.getValue(datas.get(4)) + "|" + WebElementUtils.getValue(datas.get(6)));
-//                    }
-//                    itemsList.add(item);
-//                    log.info("BrowserCabgov.filterItem.while. set list item end:{}", item);
-//                }
-//
-//                if(pageTotal < 1 || pageTotal > 10){
-//                    WebElementUtils.whileDo((times) -> {
-//                        if(this.browser.isClosed()){
-//                            throw new BusinessException("浏览器已关闭");
-//                        }
-//                        try{
-//                            webElement.set(browser.getDriver().findElement(By.id("mypagination1")));
-//                            Thread.sleep(1000);
-//                        }catch (Exception e){
-//                            log.warn("BrowserCabgov.filterItem.while error. 获取翻页控件异常", e);
-//                            return false;
-//                        }
-//                        if(webElement.get() == null){
-//                            log.warn("BrowserCabgov.filterItem.while error. 未获取翻页控件");
-//                            return false;
-//                        }
-//                        try{
-//                            webElements.set(webElement.get().findElements(By.xpath("ul/li")));
-//                            Thread.sleep(1000);
-//                        }catch (Exception e){
-//                            log.warn("BrowserCabgov.filterItem.while warn. ele:ul/li", e);
-//                            return false;
-//                        }
-//                        return true;
-//                    }, 10);
-//
-//
-//                    if(ValueUtils.isBlank(webElements.get()) || webElements.get().size() <= 5){
-//                        log.warn("BrowserCabgov.filterItem.while error. 获取翻页控件分页异常");
-//                        break;
-//                    }
-//                    webElements.get().remove(0);
-//                    webElements.get().remove(0);
-//                    webElements.get().remove(webElements.get().size() - 1);
-//                    webElements.get().remove(webElements.get().size() - 1);
-//
-//                    if(webElements.get().size() <= 1){
-//                        break;
-//                    }
-//                    List<WebElement> removes = new ArrayList<>();
-//                    for(WebElement ele : webElements.get()){
-//                        removes.add(ele);
-//                        if("active".equals(ele.getAttribute("class"))){
-//                            log.info("BrowserCabgov.filterItem.while.while. 活动翻页控件分页");
-//                            break;
-//                        }
-//                    }
-//                    webElements.get().removeAll(removes);
-//                    if(webElements.get().size() == 0){
-//                        break;
-//                    }
-//                    log.info("BrowserCabgov.filterItem.while.click.start. next page");
-//                    WebElementUtils.click(browser, webElements.get().get(0).findElement(By.xpath("a")));
-//                    log.info("BrowserCabgov.filterItem.while.click.end. next page");
-//                    pageIndex ++;
-//                    Thread.sleep(2000);
-//                }else{
-//                    break;
-//                }
-//                i = 30;
-//            }catch (BusinessException e){
-//                log.warn("BrowserCabgov.filterItem.while warn. i:{}", i, e);
-//            }catch (Exception e) {
-//                log.error("BrowserCabgov.filterItem.while error. i:{}", i);
-//                throw new RuntimeException(e);
-//            }
-//        }
-//        if(pageTotal <= 0){
-//            log.warn("BrowserCabgov.filterItem.while.end. alert pageTotal:{}", pageTotal);
-//        }else if(pageTotal != itemTotal){
-//            log.warn("BrowserCabgov.filterItem.while.end. alert pageTotal:{} != itemTotal:{}", pageTotal, itemTotal);
-//        }else {
-//            log.info("BrowserCabgov.filterItem.while.end. success pageTotal:{} == itemTotal:{}", pageTotal, itemTotal);
-//        }
-//        log.info("BrowserCabgov.filterItem.while.out. i:{}", i);
-//        if(i <= 0){
-//            throw new BusinessException("没有找到事故处理业务右上Tab");
-//        }
-//        return itemsList;
-//    }
-
     boolean goingToXJWFXXCX(){
         var panelEle = browser.getDriver()
                 .findElement(By.id("pane-ywgl"));
@@ -418,12 +193,87 @@ public class BrowserCabgov extends BrowserBase {
 
     void openAndLogin(){
         log.info("BrowserCabgov.openAndLogin in. 启动浏览器");
-        String errorMsg = null;
+        this.enterVehMicroAppAndDownload();
+        this.browser.navigateTo(this.browserUlr);
+        WebElementUtils.pauseRandom(5000, 1000);
+        log.info("BrowserCabgov.openAndLogin.menu. 开始进入下级违法信息查询菜单");
         WebElementUtils.whileDo((times) -> goingToXJWFXXCX(), 10);
         log.info("BrowserCabgov.openAndLogin out. 启动浏览器");
     }
 
-    List<Map<String, String>>  search(String text){
+    /**
+     * 点击业务卡片进入车辆微应用，选择号牌种类并触发下载。
+     */
+    private void enterVehMicroAppAndDownload() {
+        // 进入违法车辆下载页面，成功标志：出现 qiankun 微应用容器
+        log.info("BrowserCabgov.openAndLogin.enter. 开始点击业务卡片进入微应用");
+        if(!WebElementUtils.whileDo(times -> {
+            try {
+                log.info("BrowserCabgov.openAndLogin.enter. 第{}次尝试定位 pane-ywgl", 3 - times);
+                var panelEle = browser.getDriver()
+                        .findElement(By.id("pane-ywgl"));
+                log.info("BrowserCabgov.openAndLogin.enter. 已找到 pane-ywgl, displayed:{}", panelEle.isDisplayed());
+                var containerEl = panelEle.findElement(By.className("unit-ywgl-container"));
+                var statInfoEl = containerEl.findElement(By.className("unit-ywgl-stat-info"));
+                var cardEl = statInfoEl.findElement(By.className("unit-card-list"));
+                var cardChildren = WebElementUtils.getDirectChildren(cardEl);
+                log.info("BrowserCabgov.openAndLogin.enter. unit-card-list 子卡片数:{}", cardChildren.size());
+                WebElement headerEl = cardChildren.get(1).findElement(By.className("el-card__header"));
+                log.info("BrowserCabgov.openAndLogin.enter. 点击第2张卡片 header, text:{}", WebElementUtils.getValue(headerEl));
+                WebElementUtils.click(browser, headerEl);
+                Thread.sleep(200);
+                log.info("BrowserCabgov.openAndLogin.enter. 已点击卡片，等待微应用加载 3000ms");
+                return true;
+            } catch (Exception e) {
+                log.warn("BrowserCabgov.openAndLogin.enter. 进入微应用失败, remain:{}, err:{}", times, e.getMessage(), e);
+                return false;
+            }
+        }, 3)){
+            log.error("BrowserCabgov.openAndLogin.enter. 3次尝试后仍未出现 qiankun wrapper");
+            throw new BusinessException("进入违法车辆下载页面失败");
+        }
+        log.info("BrowserCabgov.openAndLogin.enter. 微应用容器已就绪");
+        WebElementUtils.pauseRandom();
+        log.info("BrowserCabgov.openAndLogin.form. 开始定位微应用表单");
+        var bodyEl = browser.getDriver()
+                .findElement(By.id("__qiankun_microapp_wrapper_for_tmri_unit_veh__"));
+        var appEL = bodyEl.findElement(By.id("app"));
+        var elCardBodyEl = appEL.findElement(By.className("el-card__body"));
+        var formEl = elCardBodyEl.findElement(By.tagName("form"));
+        var elRowEls = WebElementUtils.getChildrenByClass(formEl, "el-row");
+        log.info("BrowserCabgov.openAndLogin.form. form el-row 数量:{}", elRowEls.size());
+        // 下拉选择 小型新能源汽车
+        var elColELs = WebElementUtils.getChildrenByClass(elRowEls.get(1), "el-col");
+        log.info("BrowserCabgov.openAndLogin.form. 第2行 el-col 数量:{}", elColELs.size());
+        var elSelectEl = elColELs.getFirst().findElement(By.className("el-select"));
+        log.info("BrowserCabgov.openAndLogin.form. 点击号牌种类下拉");
+        WebElementUtils.click(browser, elSelectEl);
+        WebElementUtils.pauseRandom();
+        var body = this.browser.getDriver().findElement(By.xpath("//body"));
+        var poperEles = WebElementUtils.getAllChildrenByClass(body, "el-select__popper");
+        List<WebElement> displayNotNone = poperEles.stream()
+                .filter(e -> {
+                    String display = e.getCssValue("display");
+                    return display != null && !"none".equalsIgnoreCase(display);
+                })
+                .collect(Collectors.toList());
+        log.info("BrowserCabgov.openAndLogin.form. 下拉弹层总数:{}, 可见:{}", poperEles.size(), displayNotNone.size());
+        var dropdownEles = WebElementUtils.getAllChildrenByClass(displayNotNone.getFirst(), "el-select-dropdown__list");
+        var liEles = WebElementUtils.getChildrenByTag(dropdownEles.getFirst(), "li");
+        log.info("BrowserCabgov.openAndLogin.form. 下拉选项数:{}, 将点击第5项(index=4), text:{}",
+                liEles.size(), WebElementUtils.getValue(liEles.get(4)));
+        WebElementUtils.click(this.getBrowser(), liEles.get(4));
+        log.info("BrowserCabgov.openAndLogin.form. 已选择号牌种类");
+
+        WebElementUtils.pauseRandom();
+        var buttonELs = elRowEls.getLast().findElements(By.tagName("button"));
+        log.info("BrowserCabgov.openAndLogin.form. 末行按钮数:{}, 将点击最后一个, text:{}",
+                buttonELs.size(), WebElementUtils.getValue(buttonELs.getLast()));
+//        WebElementUtils.click(browser, buttonELs.getLast());
+        log.info("BrowserCabgov.openAndLogin.form. 已点击下载按钮");
+    }
+
+    List<Map<String, String>> search(String text){
         this.checkValid();
         log.info("BrowserCabgov.search in. 搜索：{}", text);
         List<WebElement>  labelEles;
@@ -439,17 +289,17 @@ public class BrowserCabgov extends BrowserBase {
             labelEles = WebElementUtils.getAllChildrenByClass(cardBodyEl, "el-form-item__label");
             log.info("BrowserCabgov.search.form. 已定位查询表单, 表单项数量:{}", labelEles.size());
         }
-        {
-            WebElementUtils.pauseRandom();
-            var childDivEl = WebElementUtils.getDirectChildren(cardBodyEl).getFirst();
-            var elRowEl = WebElementUtils.getDirectChildren(childDivEl).getLast();
-            var elColEl = WebElementUtils.getDirectChildren(elRowEl).getLast();
-            var itemEl = WebElementUtils.getDirectChildren(elColEl).getFirst();
-            var contentEle = WebElementUtils.getChildrenByClass(itemEl, "el-form-item__content").getLast();
-            // 点击重置按钮，清除输入内容
-            log.info("BrowserCabgov.search.reset. 点击重置按钮，清除输入内容");
-            WebElementUtils.click(this.browser, WebElementUtils.getChildrenByTag(contentEle, "button").getLast());
-        }
+//        {
+//            WebElementUtils.pauseRandom();
+//            var childDivEl = WebElementUtils.getDirectChildren(cardBodyEl).getFirst();
+//            var elRowEl = WebElementUtils.getDirectChildren(childDivEl).getLast();
+//            var elColEl = WebElementUtils.getDirectChildren(elRowEl).getLast();
+//            var itemEl = WebElementUtils.getDirectChildren(elColEl).getFirst();
+//            var contentEle = WebElementUtils.getChildrenByClass(itemEl, "el-form-item__content").getLast();
+//            // 点击重置按钮，清除输入内容
+//            log.info("BrowserCabgov.search.reset. 点击重置按钮，清除输入内容");
+//            WebElementUtils.click(this.browser, WebElementUtils.getChildrenByTag(contentEle, "button").getLast());
+//        }
         for (var labelEle : labelEles){
             WebElementUtils.pauseRandom();
             String label = WebElementUtils.getValue(labelEle);
@@ -514,10 +364,10 @@ public class BrowserCabgov extends BrowserBase {
                     log.warn("BrowserCabgov.search.date. 未找到日期范围选择器");
                     throw new BusinessException("未找到日期范围选择器");
                 }
-                // 查询区间：今天往前 6 个月到今天
-                LocalDate dateFrom = LocalDate.now().minusMonths(6);
+                int searchMonthsBack = org.wlpiaoyi.framework.lab.selenium.Browser.getAppConfigInt("searchMonthsBack", 6);
+                LocalDate dateFrom = LocalDate.now().minusMonths(searchMonthsBack);
                 LocalDate dateTo = LocalDate.now();
-                log.info("BrowserCabgov.search.date. 查询区间：{} 至 {}", dateFrom, dateTo);
+                log.info("BrowserCabgov.search.date. 查询区间：{} 至 {} (往前{}个月)", dateFrom, dateTo, searchMonthsBack);
                 DateRangPickerSelector.selectDateRange(dateRangeEl, dateFrom, dateTo);
                 log.info("BrowserCabgov.search.date. 日期区间已选择");
             }else if ("缴费状态".equals(label)){
@@ -542,31 +392,87 @@ public class BrowserCabgov extends BrowserBase {
                 log.info("BrowserCabgov.search.label. 跳过表单项:{}", label);
             }
         }
+
         {
-            var childDivEl = WebElementUtils.getDirectChildren(cardBodyEl).getFirst();
-            var elRowEl = WebElementUtils.getDirectChildren(childDivEl).getLast();
-            var elColEl = WebElementUtils.getDirectChildren(elRowEl).getLast();
-            var itemEl = WebElementUtils.getDirectChildren(elColEl).getFirst();
-            var contentEle = WebElementUtils.getChildrenByClass(itemEl, "el-form-item__content").getLast();
-            // 点击搜索按钮，搜索输入内容
-            log.info("BrowserCabgov.search.submit. 点击搜索按钮，搜索输入内容");
-            WebElementUtils.click(this.browser, WebElementUtils.getChildrenByTag(contentEle, "button").getFirst());
-        }
-        int i = 20;
-        boolean loaded = false;
-        while (i-- > 0){
-            WebElementUtils.pauseRandom();
-            var children = WebElementUtils.getDirectChildren(cardBodyEl);
-            log.info("BrowserCabgov.search.waitData. 等待数据加载完成, 剩余次数:{}, 子节点数:{}", i, children.size());
-            if (children.size() >= 3){
-                // 数据加载已经完成
-                log.info("BrowserCabgov.search.waitData. 数据加载已经完成, 子节点数:{}", children.size());
-                loaded = true;
-                break;
+            boolean exportEnabled;
+            try{
+                var children = WebElementUtils.getDirectChildren(cardBodyEl);
+                var itemEls = WebElementUtils.getDirectChildren(children.get(1));
+                var divEls = WebElementUtils.getDirectChildren(itemEls.get(2));
+                var exportBtn = WebElementUtils.getDirectChildren(divEls.getLast()).getFirst();
+                // disabled / aria-disabled="true" / is-disabled 表示没有数据
+                String exportCls = exportBtn.getAttribute("class");
+                String ariaDisabled = exportBtn.getAttribute("aria-disabled");
+                boolean exportDisabled = !exportBtn.isEnabled()
+                        || "true".equalsIgnoreCase(ariaDisabled)
+                        || (exportCls != null && exportCls.contains("is-disabled"));
+                exportEnabled = !exportDisabled;
+            }catch (Exception ex){
+                exportEnabled = false;
             }
-        }
-        if (!loaded) {
-            log.warn("BrowserCabgov.search.waitData. 等待数据加载超时");
+            if (!exportEnabled){
+                var childDivEl = WebElementUtils.getDirectChildren(cardBodyEl).getFirst();
+                var elRowEl = WebElementUtils.getDirectChildren(childDivEl).getLast();
+                var elColEl = WebElementUtils.getDirectChildren(elRowEl).getLast();
+                var itemEl = WebElementUtils.getDirectChildren(elColEl).getFirst();
+                var contentEle = WebElementUtils.getChildrenByClass(itemEl, "el-form-item__content").getLast();
+                // 点击搜索按钮。监听已在 listenBrowser 里挂好，这里只接收这一次查询的返回
+                log.info("BrowserCabgov.search.submit. 点击搜索按钮，搜索输入内容");
+                this.browser.beginCaptureWebApi();
+                WebElementUtils.click(this.browser, WebElementUtils.getChildrenByTag(contentEle, "button").getFirst());
+                String apiBody = this.browser.waitWebApiBody();
+                this.browser.endCaptureWebApi();
+                log.info("BrowserCabgov.search.api. {} 返回:{}", WEB_API, apiBody);
+                List<WebElement> children = null;
+                int i = 20;
+                boolean loaded = false;
+                while (i-- > 0){
+                    WebElementUtils.pauseRandom();
+                    children = WebElementUtils.getDirectChildren(cardBodyEl);
+                    log.info("BrowserCabgov.search.waitData. 等待数据加载完成, 剩余次数:{}, 子节点数:{}", i, children.size());
+                    if (children.size() >= 3){
+                        // 数据加载已经完成
+                        log.info("BrowserCabgov.search.waitData. 数据加载已经完成, 子节点数:{}", children.size());
+                        loaded = true;
+                        break;
+                    }
+                }
+                if (!loaded) {
+                    log.warn("BrowserCabgov.search.waitData. 等待数据加载超时");
+                }else{
+                    var itemEls = WebElementUtils.getDirectChildren(children.get(1));
+                    var paginationEl = itemEls.getLast().findElement(By.className("pagination"));
+                    var pageJumpEl = paginationEl.findElement(By.className("page-jump"));
+                    var totalEl = pageJumpEl.findElement(By.className("total"));
+                    int total = Integer.parseInt(WebElementUtils.getValue(totalEl));
+                    if (total == 1) {
+                        var res = new ArrayList<Map<String, String>>();
+                        var dataEl = itemEls.get(itemEls.size() - 2);
+                        var tableEl = dataEl.findElement(By.className("el-table__body"));
+                        var tbodyEl = tableEl.findElement(By.tagName("tbody"));
+                        var trEls = WebElementUtils.getDirectChildren(tbodyEl);
+                        for (var trEl : trEls){
+                            var tdEls = WebElementUtils.getDirectChildren(trEl);
+                            int tdI = 0;
+                            int tdf = 1;
+                            Map<String, String> re = HashMap.newHashMap(7);
+                            re.put(ExcelWriter.getCELL_HEADS().get(0), "小型新能源汽车");
+                            re.put(ExcelWriter.getCELL_HEADS().get(1), "川" + text);
+                            for (var tdEl : tdEls){
+                                tdI ++;
+                                if (tdI == 5){
+                                    tdf --;
+                                }
+                                var divEl = tdEl.findElement(By.xpath("div"));
+                                var value = WebElementUtils.getValue(divEl);
+                                re.put(ExcelWriter.getCELL_HEADS().get(tdI + tdf), value);
+                            }
+                            res.add(re);
+                        }
+                        return res;
+                    }
+                }
+            }
         }
         WebElementUtils.pauseRandom();
         var children = WebElementUtils.getDirectChildren(cardBodyEl);
@@ -583,83 +489,16 @@ public class BrowserCabgov extends BrowserBase {
             log.info("BrowserCabgov.search.export. 导出按钮已禁用, 没有数据, 车牌号:{}", text);
             return new ArrayList<>();
         }
-        // 点击导出按钮。先打开下载完成事件，再点击，才能拿到这一次的文件路径
+        // 点击导出按钮。下载完成事件已在 listenBrowser 里挂好，这里只取这一次的文件路径
         log.info("BrowserCabgov.search.export. 点击导出按钮, 按钮文本:{}", WebElementUtils.getValue(exportBtn));
-        enableDownloadFilePathEvent();
-        this.downloadedFilePaths.clear();
+        this.browser.clearDownloadedFilePaths();
         WebElementUtils.click(this.browser, exportBtn);
-        String excelPath = waitDownloadedFilePath();
+        String excelPath = this.browser.waitDownloadedFilePath();
         log.info("BrowserCabgov.search out. 搜索：{}", text);
         File file = new File(excelPath);
         var res = readExportedExcel(file);
         file.delete();
         return res;
-    }
-
-    /**
-     * <p><b>{@code @description:}</b>
-     * <div style='border-radius: 12px; border: 1px solid #e74c3c; padding: 5px; margin-left: 5px; margin-bottom: 5px;'>
-     * 打开 Chrome 下载完成事件。行为保持 default，不改下载目录。
-     * 下载完成时 Browser.downloadProgress 会带上这一次文件的 filePath。
-     * </div>
-     * </p>
-     *
-     * <p><b>{@code @date:}</b>2026/12/9 17:59</p>
-     * <p><b>{@code @author:}</b>wlpiaoyi</p>
-     * <hr/>
-     */
-    private void enableDownloadFilePathEvent() {
-        if (this.downloadEventReady) {
-            return;
-        }
-        ChromeDriver chromeDriver = (ChromeDriver) this.browser.getDriver();
-        DevTools devTools = chromeDriver.getDevTools();
-        devTools.createSessionIfThereIsNotOne();
-        devTools.send(Browser.setDownloadBehavior(
-                Browser.SetDownloadBehaviorBehavior.DEFAULT,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.of(true)));
-        devTools.addListener(Browser.downloadWillBegin(), begin ->
-                log.info("BrowserCabgov.search.export. 开始下载, 建议文件名:{}", begin.getSuggestedFilename()));
-        devTools.addListener(Browser.downloadProgress(), progress -> {
-            if (progress.getState() == DownloadProgress.State.COMPLETED) {
-                String path = progress.getFilePath().orElse("");
-                log.info("BrowserCabgov.search.export. 本次下载完成, 路径:{}", path);
-                if (!path.isEmpty()) {
-                    this.downloadedFilePaths.offer(path);
-                }
-            } else if (progress.getState() == DownloadProgress.State.CANCELED) {
-                log.warn("BrowserCabgov.search.export. 本次下载已取消, guid:{}", progress.getGuid());
-            }
-        });
-        this.downloadEventReady = true;
-    }
-
-    /**
-     * <p><b>{@code @description:}</b>
-     * <div style='border-radius: 12px; border: 1px solid #e74c3c; padding: 5px; margin-left: 5px; margin-bottom: 5px;'>
-     * 等待本次导出下载完成，返回 Chrome 回传的文件路径
-     * </div>
-     * </p>
-     *
-     * <p><b>{@code @date:}</b>2026/12/9 17:59</p>
-     * <p><b>{@code @return:}</b>{@link String}</p>
-     * <p><b>{@code @author:}</b>wlpiaoyi</p>
-     * <hr/>
-     */
-    private String waitDownloadedFilePath() {
-        try {
-            String path = this.downloadedFilePaths.poll(60, TimeUnit.SECONDS);
-            if (path == null || path.isBlank()) {
-                throw new BusinessException("未收到本次导出文件路径");
-            }
-            log.info("BrowserCabgov.search.export. 拿到本次下载路径:{}", path);
-            return path;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException("等待导出文件被中断");
-        }
     }
 
     /**

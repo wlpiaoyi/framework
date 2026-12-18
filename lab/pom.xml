@@ -15,9 +15,10 @@
     <version>1.0.2-JDK21</version>
     <modules>
         <module>selenium</module>
-        <module>MetaMqtt</module>
-        <module>space</module>
-        <module>document</module>
+<!--        <module>iotda</module>-->
+<!--        <module>MetaMqtt</module>-->
+<!--        <module>space</module>-->
+<!--        <module>document</module>-->
     </modules>
 
     <properties>

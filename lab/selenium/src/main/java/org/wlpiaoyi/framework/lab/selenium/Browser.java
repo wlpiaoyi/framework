@@ -1,22 +1,35 @@
 package org.wlpiaoyi.framework.lab.selenium;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openqa.selenium.*;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeDriverService;
 import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.devtools.DevTools;
+import org.openqa.selenium.devtools.v158.browser.model.DownloadProgress;
+import org.openqa.selenium.devtools.v158.network.Network;
+import org.openqa.selenium.devtools.v158.network.model.RequestId;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import org.wlpiaoyi.framework.utils.ValueUtils;
+import org.wlpiaoyi.framework.utils.data.ReaderUtils;
 import org.wlpiaoyi.framework.utils.exception.BusinessException;
+import org.wlpiaoyi.framework.utils.gson.GsonBuilder;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -54,6 +67,55 @@ public class Browser {
 
     /** 默认语言设置 */
     public static final String DEFAULT_LANGUAGE = "zh-CN";
+
+    /** Selenium 配置目录 */
+    public static final String CONFIG_PATH = System.getProperty("user.dir") + "/fw_config/selenium";
+
+    /** 类加载时从 config.json 读入的应用配置（不可变） */
+    public static final Map<String, Object> APP_CONFIG = Collections.unmodifiableMap(loadAppConfig());
+
+    /**
+     * 读取 fw_config/selenium/config.json，类加载时调用一次
+     */
+    private static Map<String, Object> loadAppConfig() {
+        String path = CONFIG_PATH + "/config.json";
+        try {
+            File file = new File(path);
+            if (!file.exists()) {
+                log.warn("Browser.loadAppConfig. 配置不存在:{}", path);
+                return new HashMap<>();
+            }
+            String text = ReaderUtils.loadString(path, null);
+            if (ValueUtils.isBlank(text)) {
+                log.warn("Browser.loadAppConfig. 配置为空:{}", path);
+                return new HashMap<>();
+            }
+            Map<String, Object> config = GsonBuilder.gsonDefault().fromJson(text, Map.class);
+            if (config == null) {
+                return new HashMap<>();
+            }
+            log.info("Browser.loadAppConfig. 已加载:{} {}", path, config);
+            return new HashMap<>(config);
+        } catch (Exception e) {
+            log.warn("Browser.loadAppConfig error. path:{}", path, e);
+            return new HashMap<>();
+        }
+    }
+
+    /** 读取整型配置，缺失或非法时返回 defaultValue */
+    public static int getAppConfigInt(String key, int defaultValue) {
+        Object raw = APP_CONFIG.get(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        try {
+            int value = raw instanceof Number ? ((Number) raw).intValue() : Integer.parseInt(raw.toString().trim());
+            return value > 0 ? value : defaultValue;
+        } catch (Exception e) {
+            log.warn("Browser.getAppConfigInt. key:{} 非法，使用默认值:{}", key, defaultValue, e);
+            return defaultValue;
+        }
+    }
 
     // ============ 实例变量 ============
 
@@ -128,6 +190,85 @@ public class Browser {
 
     /** WebDriver等待对象（用于显式等待） */
     private WebDriverWait wait;
+
+    // ============ DevTools 下载 / 网络监听 ============
+
+    /** 本次导出下载完成时，Chrome 回传的文件路径 */
+    @Getter(AccessLevel.NONE)
+    private final LinkedBlockingQueue<String> downloadedFilePaths = new LinkedBlockingQueue<>();
+
+    /** 只收录 beginCaptureWebApi 之后发出的匹配请求 */
+    @Getter(AccessLevel.NONE)
+    private volatile boolean captureWebApi = false;
+
+    /** 网络监听匹配的 URL 前缀 */
+    @Getter(AccessLevel.NONE)
+    private String captureUrlPrefix = "";
+
+    @Getter(AccessLevel.NONE)
+    private final Set<String> webApiRequestIds = ConcurrentHashMap.newKeySet();
+
+    /** 请求结束后的 requestId，再由业务线程去取响应体，避免在事件回调里发 CDP 命令 */
+    @Getter(AccessLevel.NONE)
+    private final LinkedBlockingQueue<String> finishedWebApiIds = new LinkedBlockingQueue<>();
+
+    /** 下载和接口共用这一次 DevTools 监听 */
+    @Getter(AccessLevel.NONE)
+    private boolean browserListenerReady = false;
+
+    /** 外部 DevTools 事件回调 */
+    @Getter(AccessLevel.NONE)
+    private final List<DevToolsListener> devToolsListeners = new CopyOnWriteArrayList<>();
+
+    /**
+     * DevTools 事件回调。全部为 default 空实现，外部按需覆盖。
+     */
+    public interface DevToolsListener {
+        /** 下载即将开始 */
+        default void onDownloadWillBegin(String suggestedFilename) {}
+
+        /** 下载完成，返回本地文件路径 */
+        default void onDownloadCompleted(String filePath) {}
+
+        /** 下载取消 */
+        default void onDownloadCanceled(String guid) {}
+
+        /** 匹配 URL 前缀的请求发出 */
+        default void onRequestWillBeSent(String requestId, String method, String url,
+                                         String query, String postData, Object headers) {}
+
+        /** 匹配请求的响应头到达 */
+        default void onResponseReceived(String requestId, String url, Number status, Object headers) {}
+
+        /** 匹配请求加载完成（此时才可安全读取响应体） */
+        default void onLoadingFinished(String requestId) {}
+
+        /** 匹配请求加载失败 */
+        default void onLoadingFailed(String requestId, String errorText) {}
+
+        /** 业务线程读取到的响应体 */
+        default void onResponseBody(String requestId, String body) {}
+    }
+
+    public void addDevToolsListener(DevToolsListener listener) {
+        if (listener != null) {
+            this.devToolsListeners.add(listener);
+        }
+    }
+
+    public void removeDevToolsListener(DevToolsListener listener) {
+        this.devToolsListeners.remove(listener);
+    }
+
+    private void notifyDevToolsListeners(Consumer<DevToolsListener> action) {
+        for (DevToolsListener listener : this.devToolsListeners) {
+            try {
+                action.accept(listener);
+            } catch (Exception e) {
+                log.warn("Browser.DevToolsListener callback error", e);
+            }
+        }
+    }
 
     // ============ 核心方法 ============
 
@@ -703,6 +844,70 @@ public class Browser {
 
         setAllCookies(validCookies);
     }
+
+    /**
+     * 通过 CDP Network.setCookie 写入 Cookie，无需先打开目标页。
+     * 用 url 推导域名/路径，适合启动前注入登录态。
+     *
+     * @param url     目标站点 URL（用于推导 domain），如 https://sc.122.gov.cn/...
+     * @param cookies 要写入的 Cookie
+     */
+    public void setCookiesByCdp(String url, Set<Cookie> cookies) {
+        if (driver == null) {
+            throw new BusinessException("Browser not initialized");
+        }
+        if (ValueUtils.isBlank(url)) {
+            throw new BusinessException("CDP setCookies 需要目标 url");
+        }
+        if (cookies == null || cookies.isEmpty()) {
+            log.info("Browser.setCookiesByCdp. 没有cookies需要设置");
+            return;
+        }
+        Set<Cookie> validCookies = cookies.stream()
+                .filter(this::isValidCookie)
+                .collect(Collectors.toSet());
+        if (validCookies.isEmpty()) {
+            log.warn("Browser.setCookiesByCdp. 无有效cookie");
+            return;
+        }
+
+        ChromeDriver chromeDriver = (ChromeDriver) this.driver;
+        DevTools devTools = chromeDriver.getDevTools();
+        synchronized (driver) {
+            try {
+                devTools.createSessionIfThereIsNotOne();
+                boolean secure = url.startsWith("https");
+                int okCount = 0;
+                for (Cookie cookie : validCookies) {
+                    String value = cookie.getValue() == null ? "" : cookie.getValue();
+                    Boolean ok = devTools.send(Network.setCookie(
+                            cookie.getName(),
+                            value,
+                            Optional.of(url),
+                            Optional.empty(),
+                            Optional.of("/"),
+                            Optional.of(secure),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty()
+                    ));
+                    if (Boolean.TRUE.equals(ok)) {
+                        okCount++;
+                    } else {
+                        log.warn("Browser.setCookiesByCdp. 写入失败 name:{}", cookie.getName());
+                    }
+                }
+                log.info("Browser.setCookiesByCdp. url:{}, 成功:{}/{}", url, okCount, validCookies.size());
+            } catch (Exception e) {
+                log.error("Browser.setCookiesByCdp error. url:{}", url, e);
+                throw new BusinessException("CDP 写入 Cookie 失败", e);
+            }
+        }
+    }
     /**
      * 验证Cookie对象是否有效
      */
@@ -827,6 +1032,186 @@ public class Browser {
     }
 
     /**
+     * 同一条 DevTools 会话里监听下载完成和指定 URL 前缀的网络响应。只注册一次。
+     * 下载行为保持 default，不改下载目录。接口响应体仍由业务线程读取。
+     *
+     * @param urlPrefix 需要捕获的请求 URL 前缀，如 https://sc.122.gov.cn/web/api
+     */
+    public synchronized void listenBrowser(String urlPrefix) {
+        listenBrowser(urlPrefix, null);
+    }
+
+    /**
+     * @param urlPrefix 需要捕获的请求 URL 前缀
+     * @param listener  可选，注册后即可接收各 DevTools 事件回调
+     */
+    public synchronized void listenBrowser(String urlPrefix, DevToolsListener listener) {
+        addDevToolsListener(listener);
+        if (this.browserListenerReady) {
+            return;
+        }
+        if (driver == null) {
+            throw new BusinessException("Browser not initialized");
+        }
+        this.captureUrlPrefix = urlPrefix == null ? "" : urlPrefix;
+        ChromeDriver chromeDriver = (ChromeDriver) this.driver;
+        DevTools devTools = chromeDriver.getDevTools();
+        devTools.createSessionIfThereIsNotOne();
+        devTools.send(org.openqa.selenium.devtools.v158.browser.Browser.setDownloadBehavior(
+                org.openqa.selenium.devtools.v158.browser.Browser.SetDownloadBehaviorBehavior.DEFAULT,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.of(true)));
+        devTools.send(Network.enable(
+                Optional.of(10 * 1024 * 1024),
+                Optional.of(10 * 1024 * 1024),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty()));
+        devTools.addListener(org.openqa.selenium.devtools.v158.browser.Browser.downloadWillBegin(), begin -> {
+            String suggestedFilename = begin.getSuggestedFilename();
+            log.info("Browser.listen. 开始下载, 建议文件名:{}", suggestedFilename);
+            notifyDevToolsListeners(l -> l.onDownloadWillBegin(suggestedFilename));
+        });
+        devTools.addListener(org.openqa.selenium.devtools.v158.browser.Browser.downloadProgress(), progress -> {
+            if (progress.getState() == DownloadProgress.State.COMPLETED) {
+                String path = progress.getFilePath().orElse("");
+                log.info("Browser.listen. 本次下载完成, 路径:{}", path);
+                if (!path.isEmpty()) {
+                    this.downloadedFilePaths.offer(path);
+                }
+                notifyDevToolsListeners(l -> l.onDownloadCompleted(path));
+            } else if (progress.getState() == DownloadProgress.State.CANCELED) {
+                String guid = progress.getGuid();
+                log.warn("Browser.listen. 本次下载已取消, guid:{}", guid);
+                notifyDevToolsListeners(l -> l.onDownloadCanceled(guid));
+            }
+        });
+        devTools.addListener(Network.requestWillBeSent(), sent -> {
+            if (!this.captureWebApi) {
+                return;
+            }
+            String url = sent.getRequest().getUrl();
+            if (url == null || this.captureUrlPrefix.isEmpty() || !url.startsWith(this.captureUrlPrefix)) {
+                return;
+            }
+            String requestId = sent.getRequestId().toString();
+            this.webApiRequestIds.add(requestId);
+            var request = sent.getRequest();
+            String method = request.getMethod();
+            String query = extractUrlQuery(url);
+            String postData = request.getPostData().orElse("");
+            Object headers = request.getHeaders();
+            log.info("Browser.listen.request. requestId:{}, method:{}, url:{}, query:{}, postData:{}, headers:{}",
+                    requestId, method, url, query, postData, headers);
+            notifyDevToolsListeners(l -> l.onRequestWillBeSent(requestId, method, url, query, postData, headers));
+        });
+        devTools.addListener(Network.responseReceived(), received -> {
+            String requestId = received.getRequestId().toString();
+            if (!this.webApiRequestIds.contains(requestId)) {
+                return;
+            }
+            var response = received.getResponse();
+            String responseUrl = response.getUrl();
+            Number status = response.getStatus();
+            Object headers = response.getHeaders();
+            log.info("Browser.listen.response. requestId:{}, url:{}, status:{}, headers:{}",
+                    requestId, responseUrl, status, headers);
+            notifyDevToolsListeners(l -> l.onResponseReceived(requestId, responseUrl, status, headers));
+        });
+        devTools.addListener(Network.loadingFinished(), finished -> {
+            String requestId = finished.getRequestId().toString();
+            if (this.webApiRequestIds.remove(requestId)) {
+                this.finishedWebApiIds.offer(requestId);
+                notifyDevToolsListeners(l -> l.onLoadingFinished(requestId));
+            }
+        });
+        devTools.addListener(Network.loadingFailed(), failed -> {
+            String requestId = failed.getRequestId().toString();
+            if (this.webApiRequestIds.remove(requestId)) {
+                String errorText = failed.getErrorText();
+                log.warn("Browser.listen. 请求失败, requestId:{}, error:{}", requestId, errorText);
+                notifyDevToolsListeners(l -> l.onLoadingFailed(requestId, errorText));
+            }
+        });
+        this.browserListenerReady = true;
+        log.info("Browser.listen. 已统一监听下载完成和 {}", this.captureUrlPrefix);
+    }
+
+    private static String extractUrlQuery(String url) {
+        if (url == null) {
+            return "";
+        }
+        int idx = url.indexOf('?');
+        return idx >= 0 && idx < url.length() - 1 ? url.substring(idx + 1) : "";
+    }
+
+    /** 开始捕获匹配 URL 前缀的网络请求，并清空上次未消费的 requestId */
+    public void beginCaptureWebApi() {
+        this.finishedWebApiIds.clear();
+        this.webApiRequestIds.clear();
+        this.captureWebApi = true;
+    }
+
+    /** 停止捕获网络请求 */
+    public void endCaptureWebApi() {
+        this.captureWebApi = false;
+    }
+
+    /** 清空下载路径队列，准备接收下一次导出 */
+    public void clearDownloadedFilePaths() {
+        this.downloadedFilePaths.clear();
+    }
+
+    /**
+     * 等待本次查询触发的网络响应体，最多 30 秒。
+     * 响应体在业务线程读取并打日志，避免在 DevTools 事件回调里发 CDP 命令。
+     */
+    public String waitWebApiBody() {
+        try {
+            String requestId = this.finishedWebApiIds.poll(30, TimeUnit.SECONDS);
+            if (requestId == null) {
+                log.warn("Browser.waitWebApiBody. 30秒内未收到 {} 的返回", this.captureUrlPrefix);
+                return null;
+            }
+            ChromeDriver chromeDriver = (ChromeDriver) this.driver;
+            Network.GetResponseBodyResponse body = chromeDriver.getDevTools().send(Network.getResponseBody(new RequestId(requestId)));
+            String text = body.getBody();
+            if (Boolean.TRUE.equals(body.getBase64Encoded()) && text != null) {
+                text = new String(Base64.getDecoder().decode(text), StandardCharsets.UTF_8);
+            }
+            log.info("Browser.listen.responseBody. requestId:{}, body:{}", requestId, text);
+
+            String finalText = text;
+            notifyDevToolsListeners(l -> l.onResponseBody(requestId, finalText));
+            return text;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("等待接口返回被中断");
+        } catch (Exception e) {
+            log.warn("Browser.waitWebApiBody. 读取响应体失败", e);
+            return null;
+        }
+    }
+
+    /**
+     * 等待本次导出下载完成，返回 Chrome 回传的文件路径
+     */
+    public String waitDownloadedFilePath() {
+        try {
+            String path = this.downloadedFilePaths.poll(60, TimeUnit.SECONDS);
+            if (path == null || path.isBlank()) {
+                throw new BusinessException("未收到本次导出文件路径");
+            }
+            log.info("Browser.waitDownloadedFilePath. 拿到本次下载路径:{}", path);
+            return path;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("等待导出文件被中断");
+        }
+    }
+
+    /**
      * 关闭浏览器
      * 释放所有资源，包括driver和wait对象
      */
@@ -841,6 +1226,12 @@ public class Browser {
             try {
                 driver = null;
                 wait = null;
+                this.browserListenerReady = false;
+                this.captureWebApi = false;
+                this.webApiRequestIds.clear();
+                this.finishedWebApiIds.clear();
+                this.downloadedFilePaths.clear();
+                this.devToolsListeners.clear();
             } catch (Exception e) {
                 log.error("Error while closing browser", e);
             }

@@ -362,19 +362,20 @@ public class WebElementUtils {
      * <p><b>{@code @author:}</b>wlpiaoyi</p>
      * <hr/>
      */
-    public static void whileDo(Runnable runnable, int times) {
+    public static boolean whileDo(Runnable runnable, int times) {
         Random random = new Random();
         int i = times;
         while (i-- > 0){
             try {
                 int sleep = random.nextInt(400) + 100;
                 Thread.sleep(sleep);
-                if(runnable.run(i)) break;
+                if(runnable.run(i)) return true;
                 sleep = random.nextInt(200) + 500;
                 Thread.sleep(sleep);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         }
+        return false;
     }
 }

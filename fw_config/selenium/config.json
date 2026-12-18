@@ -1,0 +1,5 @@
+{
+  "randomBaseTimer": 5000,
+  "searchMonthsBack": 12,
+  "refreshEvery": 1
+}

@@ -11,11 +11,11 @@
 
     <modules>
         <module>utils</module>
-        <module>datasource</module>
-<!--        <module>sshd</module>-->
         <module>lab</module>
         <module>port-forwarder</module>
-        <module>lab/iotda</module>
+<!--        <module>datasource</module>-->
+<!--        <module>sshd</module>-->
+<!--        <module>lab/iotda</module>-->
     </modules>
 
 

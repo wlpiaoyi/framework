@@ -172,20 +172,26 @@ public class BrowserBase {
     public boolean start(){
         log.info("BrowserBase.start in. 启动浏览器");
         try{
-            browser.navigateTo(browserUlr);
             if(ValueUtils.isNotBlank(this.cookies)){
                 String args[] = this.cookies.split("; ");
                 Set<Cookie> cookies = new HashSet<>();
                 for (String arg : args){
-                    String as[] = arg.split("=");
-                    cookies.add(new Cookie(as[0], as[1]));
+                    if (ValueUtils.isBlank(arg)) {
+                        continue;
+                    }
+                    String as[] = arg.split("=", 2);
+                    if (as.length < 2) {
+                        log.warn("BrowserBase.start. 跳过无效cookie:{}", arg);
+                        continue;
+                    }
+                    cookies.add(new Cookie(as[0].trim(), as[1].trim()));
                 }
-                this.browser.setCookies(cookies);
-                Thread.sleep(1);
-                browser.refresh();
+                // CDP 可在未打开页面时按 url 写入域名 Cookie
+                this.browser.setCookiesByCdp(browserUlr, cookies);
             }else {
                 log.info("BrowserBase.start cookies is null");
             }
+            browser.navigateTo(browserUlr);
         }catch (Exception e) {
             log.error("BrowserBase.start set cookies error", e);
             browser.quit();

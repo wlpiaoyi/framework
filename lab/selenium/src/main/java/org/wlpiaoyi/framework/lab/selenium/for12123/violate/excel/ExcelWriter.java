@@ -1,5 +1,6 @@
 package org.wlpiaoyi.framework.lab.selenium.for12123.violate.excel;
 
+import lombok.Getter;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
@@ -10,6 +11,7 @@ import java.util.Map;
 
 public class ExcelWriter {
 
+    @Getter
     private static List<String> CELL_HEADS; //列头
 
     static{
