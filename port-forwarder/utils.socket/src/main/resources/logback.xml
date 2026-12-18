@@ -103,8 +103,8 @@
 
         生产环境若日志过大，可将二者改为 INFO，或仅对个别类开 DEBUG（单独增加 logger）。
     -->
-    <logger name="org.wlpiaoyi.framework.forwarding" level="DEBUG"/>
-    <logger name="org.wlpiaoyi.framework.utils.socket" level="DEBUG"/>
+    <logger name="org.wlpiaoyi.framework.forwarding" level="INFO"/>
+    <logger name="org.wlpiaoyi.framework.utils.socket" level="INFO"/>
     <!--
         半包/粘包帧组装更细：取消下行注释并改为 TRACE，可看到 BufferCaches 每条组包细节（量很大）。
     -->

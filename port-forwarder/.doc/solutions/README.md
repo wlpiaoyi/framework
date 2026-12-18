@@ -3,3 +3,4 @@
 - [共享线程池改造方案（Java 21 虚拟线程）](shared-thread-pool-solution.md)
 - [BufferCaches 拆包与粘包修复方案](buffer-caches-frame-decoding-solution.md)
 - [Hub 客户端身份验证修复方案（TLS 1.3 mTLS）](hub-client-authentication-solution.md)
+- [Hub 回程流量保密修复方案](hub-return-traffic-confidentiality-solution.md)

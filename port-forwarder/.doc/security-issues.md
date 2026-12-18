@@ -18,6 +18,9 @@
 
 `utils.socket/.../Security.java` 在 response 侧使用 RSA 私钥处理回程 AES 密钥，request 侧用公钥恢复。公钥不具有保密属性，因此能看到回程流量且持有公钥的一方可以恢复回程明文。增大 RSA 密钥长度也不会改变这个设计缺陷。应以 TLS 1.3 的会话加密替换两方向的自定义加解密。
 
+- **修复方案**：[Hub 回程流量保密：由 mTLS 保护双向流量，移除内层自定义 RSA/AES](solutions/hub-return-traffic-confidentiality-solution.md)。
+- **修复状态**：代码已支持 `tls-v2`，部署时须在两端显式启用。`legacy-v1` 在关闭 TLS 时仍存在上述问题；开启 mTLS 的旧模式则由外层 TLS 保护该链路。
+
 ## 3. 严重：默认私钥已进入 Git 历史，生成工具还会打印私钥
 
 - `fw_config/forwarding/response.json` 默认引用 `fw_config/forwarding/key.pri`，该文件已被 Git 跟踪且存在于提交历史中。
@@ -35,6 +38,8 @@
 两端模块的 `logback.xml` 将转发包设为 `DEBUG`，仓库配置默认 `logEnabled: true`。收发路径会把部分明文以十六进制写入控制台和滚动日志。十六进制不是脱敏，实际影响取决于部署日志配置和所转发的数据。
 
 建议删除载荷预览，日志只记录长度、连接标识和错误类别等必要元数据。如果部署曾输出明文，检查现有日志和归档的访问范围与留存。
+
+- **修复状态**：request 与 response 的转发日志均已移除载荷十六进制预览，适用于两个协议版本；历史日志不受此改动影响。
 
 ## 整改与验收
 

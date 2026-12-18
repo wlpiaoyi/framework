@@ -2,11 +2,13 @@ package org.wlpiaoyi.framework.forwarding.response;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
-import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingLog;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.ResponseMessage;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
+
+import java.util.Arrays;
 
 /**
  * response 侧用于读取真实目标服务器响应数据的处理器。
@@ -15,8 +17,8 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
  * 职责：
  * <ul>
  *   <li>读取目标服务器返回的原始字节。</li>
- *   <li>使用 {@link SecurityUtils#getSecurity()} 加密数据，封装为 {@link ResponseMessage}。</li>
- *   <li>通过 {@link #serverWriter} 将加密后的消息写回给 request 模块（Hub）。</li>
+ *   <li>仅按 legacy-v1 加密载荷，并封装为 {@link ResponseMessage}。</li>
+ *   <li>通过 {@link #serverWriter} 将帧写回 request 模块。</li>
  *   <li>目标连接结束后，由传输层关闭整个会话。</li>
  * </ul>
  * </p>
@@ -24,8 +26,9 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 @Slf4j
 public class ClientReader implements IReader {
 
-    /** 用于将加密后的响应写回 Hub（最终到达 request 侧） */
+    /** 用于将响应帧写回 request 侧 */
     private final IWriter serverWriter;
+    private final ForwardingWireProtocol wireProtocol;
 
     /** 消息序号计数器 */
     private int messageId = 0;
@@ -33,8 +36,9 @@ public class ClientReader implements IReader {
     /** 复用的字节缓存，用于序列化 ResponseMessage */
     private final byte[] bufferCaches = new byte[ForwardUtils.MAX_CACHE_SIZE];
 
-    public ClientReader(IWriter serverWriter) {
+    public ClientReader(IWriter serverWriter, ForwardingWireProtocol wireProtocol) {
         this.serverWriter = serverWriter;
+        this.wireProtocol = wireProtocol;
     }
 
     /**
@@ -54,7 +58,7 @@ public class ClientReader implements IReader {
     /**
      * 收到目标服务器响应数据时的回调。
      * <p>
-     * 将原始数据加密后封装为 {@link ResponseMessage}，通过 {@link #serverWriter} 写回 Hub。
+     * 按协议封装为 {@link ResponseMessage}，通过 {@link #serverWriter} 写回 request。
      * 同一客户端的消息由同一个读任务按顺序处理。
      * </p>
      *
@@ -70,28 +74,17 @@ public class ClientReader implements IReader {
         if (this.messageId < 0) this.messageId = 1;
 
         ResponseMessage message = new ResponseMessage(this.messageId);
-        if (this.messageId < 0) this.messageId = 1;
-
-        // 复制原始数据（避免污染底层缓冲区）
-        byte[] data = new byte[readLen];
-        System.arraycopy(readBytes, 0, data, 0, readLen);
-
-        log.debug("[fw-res] target->hub plain clientId={} msgId={} rawLen={} previewHex={}",
-                clientId, message.getId(), readLen,
-                ForwardingLog.hexPreview(readBytes, 0, readLen, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
-
-        // RSA+AES 混合加密
-        message.setData(SecurityUtils.getSecurity().encrypt(data, 0, data.length));
+        byte[] data = Arrays.copyOf(readBytes, readLen);
+        message.setData(wireProtocol == ForwardingWireProtocol.TLS_V2
+                ? data : SecurityUtils.getSecurity().encrypt(data, 0, data.length));
         if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
         // 序列化并写回 Hub
         message.toBytes(this.bufferCaches, 0);
         this.serverWriter.write(clientId, this.bufferCaches, message.getLen());
 
-        log.debug("[fw-res] target->hub wire clientId={} msgId={} frameLen={} encPayloadLen={} wireHeadHex={} encHex={}",
-                clientId, message.getId(), message.getLen(), message.getData().length,
-                ForwardingLog.hexPreview(this.bufferCaches, 0, Math.min(message.getLen(), this.bufferCaches.length), 16),
-                ForwardingLog.hexPreview(message.getData()));
+        log.debug("[fw-res] target->request clientId={} msgId={} protocol={} frameLen={} payloadLen={}",
+                clientId, message.getId(), wireProtocol, message.getLen(), message.getData().length);
         return 0;
     }
 

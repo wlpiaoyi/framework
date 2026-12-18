@@ -3,9 +3,9 @@ package org.wlpiaoyi.framework.forwarding.request;
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;
-import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingLog;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTls;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.RequestMessage;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
@@ -13,6 +13,7 @@ import org.wlpiaoyi.framework.utils.socket.IWriter;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Arrays;
 import java.util.Optional;
 
 /**
@@ -22,8 +23,7 @@ import java.util.Optional;
  * 其核心职责：
  * <ul>
  *   <li><b>接收本地明文流量</b>：{@link #read} 被触发时，将原始字节封装为 {@link RequestMessage}。</li>
- *   <li><b>加密转发</b>：使用 {@link SecurityUtils#getSecurity()} 对数据进行 RSA+AES 混合加密，
- *       通过到 response 模块（Hub）的连接发送。</li>
+ *   <li><b>转发</b>：tls-v2 由 TLS 保护整帧，legacy-v1 使用原有载荷加密。</li>
  *   <li>两端 socket 由 {@link ForwardingTransport.Session} 统一关闭。</li>
  * </ul>
  * </p>
@@ -34,6 +34,7 @@ public class ServerReader implements IReader {
     private final ForwardingTransport.Session session;
     private final InetSocketAddress hub;
     private final Optional<ForwardingTls> tls;
+    private final ForwardingWireProtocol wireProtocol;
 
     /** 仅由本会话的入站读任务访问。 */
     private IWriter hubWriter;
@@ -53,6 +54,7 @@ public class ServerReader implements IReader {
         this.session = session;
         this.hub = hub;
         this.tls = tls;
+        this.wireProtocol = tls.map(ForwardingTls::wireProtocol).orElse(ForwardingWireProtocol.LEGACY_V1);
     }
 
     /**
@@ -76,7 +78,7 @@ public class ServerReader implements IReader {
      * 执行流程：
      * <ol>
      *   <li>创建 {@link RequestMessage}，填入目标 host/port（从配置 {@code dict} 中获取）。</li>
-     *   <li>若数据长度 {@code > 0}，复制并加密数据，设置到 message；否则 data 为 null。</li>
+     *   <li>按协议设置载荷；长度为 0 时保留空首帧。</li>
      *   <li>获取或创建到 response 模块的连接。</li>
      *   <li>将 message 序列化为字节，通过 Hub writer 发送。</li>
      * </ol>
@@ -105,14 +107,11 @@ public class ServerReader implements IReader {
             message.setPort(Integer.parseInt(addrs[1]));
         }
 
-        // 有实际数据则加密，否则 payload 为空
         if (len > 0) {
             ForwardingPortStats.addBytesUp(serverPort, len);
-            byte[] data = new byte[len];
-            System.arraycopy(bytes, 0, data, 0, len);
-            message.setData(SecurityUtils.getSecurity().encrypt(data, 0, data.length));
-        } else {
-            message.setData(null);
+            message.setData(wireProtocol == ForwardingWireProtocol.TLS_V2
+                    ? Arrays.copyOf(bytes, len)
+                    : SecurityUtils.getSecurity().encrypt(bytes, 0, len));
         }
 
         String respHost = hub.getHostString();
@@ -120,7 +119,7 @@ public class ServerReader implements IReader {
 
         if (hubWriter == null) {
             try {
-                var reader = new ClientReader(writer, serverPort);
+                var reader = new ClientReader(writer, serverPort, wireProtocol);
                 hubWriter = tls.isPresent()
                         ? session.connectTls(respHost, respPort, reader, tls.get())
                         : session.connect(respHost, respPort, reader);
@@ -136,11 +135,8 @@ public class ServerReader implements IReader {
         int bLen = message.toBytes(this.bufferCaches, 0);
         hubWriter.write(clientId, this.bufferCaches, bLen);
 
-        int encLen = message.getData() == null ? 0 : message.getData().length;
-        if(log.isDebugEnabled()){
-            log.debug("[fw-req] client->hub listenPort={} clientId={} msgId={} plainLen={} encPayloadLen={} target={}:{} hub={}:{} wireFrameLen={} encHex={}",
-                    serverPort, clientId, message.getId(), len, encLen, message.getHost(), message.getPort(), respHost, respPort, bLen, ForwardingLog.hexPreview(bufferCaches));
-        }
+        log.debug("[fw-req] client->hub listenPort={} clientId={} msgId={} protocol={} dataLen={} frameLen={}",
+                serverPort, clientId, message.getId(), wireProtocol, len, bLen);
         return 0;
     }
 

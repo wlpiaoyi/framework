@@ -2,6 +2,8 @@ package org.wlpiaoyi.framework.forwarding.utils.socket;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
@@ -26,13 +28,15 @@ public final class ForwardingTls {
 
     private final SSLContext context;
     private final ForwardUtils.ConfigSide side;
+    private final ForwardingWireProtocol wireProtocol;
     final int handshakeTimeoutMillis;
     final int connectTimeoutMillis;
 
-    private ForwardingTls(SSLContext context, ForwardUtils.ConfigSide side,
+    private ForwardingTls(SSLContext context, ForwardUtils.ConfigSide side, ForwardingWireProtocol wireProtocol,
                           int handshakeTimeoutMillis, int connectTimeoutMillis) {
         this.context = context;
         this.side = side;
+        this.wireProtocol = wireProtocol;
         this.handshakeTimeoutMillis = handshakeTimeoutMillis;
         this.connectTimeoutMillis = connectTimeoutMillis;
     }
@@ -47,11 +51,17 @@ public final class ForwardingTls {
         if (config == null || !(config.get("tls") instanceof Map<?, ?> tls)) {
             throw new IOException("Missing required tls configuration for " + side);
         }
+        var wireProtocol = ForwardingWireProtocol.fromConfig(config);
         if (tls.containsKey("enabled")) {
             if (!(tls.get("enabled") instanceof Boolean enabled)) {
                 throw new IOException("Expected a boolean tls.enabled");
             }
-            if (!enabled) return Optional.empty();
+            if (!enabled) {
+                if (wireProtocol == ForwardingWireProtocol.TLS_V2) {
+                    throw new IOException("wireProtocol tls-v2 requires TLS to be enabled");
+                }
+                return Optional.empty();
+            }
         }
         int handshake = timeout(tls, "handshakeTimeoutMillis");
         int connect = side == ForwardUtils.ConfigSide.REQUEST ? timeout(tls, "connectTimeoutMillis") : 0;
@@ -82,7 +92,7 @@ public final class ForwardingTls {
                 tm.init(trust);
                 var context = SSLContext.getInstance(PROTOCOL);
                 context.init(km.getKeyManagers(), tm.getTrustManagers(), null);
-                return Optional.of(new ForwardingTls(context, side, handshake, connect));
+                return Optional.of(new ForwardingTls(context, side, wireProtocol, handshake, connect));
             } finally {
                 Arrays.fill(trustPassword, '\0');
             }
@@ -93,12 +103,31 @@ public final class ForwardingTls {
         }
     }
 
+    public ForwardingWireProtocol wireProtocol() {
+        return wireProtocol;
+    }
+
+    private void configure(SSLParameters parameters) {
+        parameters.setProtocols(new String[]{PROTOCOL});
+        if (wireProtocol.alpn != null) {
+            parameters.setApplicationProtocols(new String[]{wireProtocol.alpn});
+        }
+    }
+
+    void requireApplicationProtocol(SSLSocket socket) throws SSLHandshakeException {
+        if (wireProtocol.alpn != null && !wireProtocol.alpn.equals(socket.getApplicationProtocol())) {
+            throw new SSLHandshakeException("Hub tunnel protocol not negotiated: " + wireProtocol.alpn);
+        }
+    }
+
     SSLServerSocket newListener(InetSocketAddress address) throws IOException {
         if (side != ForwardUtils.ConfigSide.RESPONSE) throw new IllegalStateException("Expected Hub TLS credentials");
         var listener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
         try {
-            listener.setEnabledProtocols(new String[]{PROTOCOL});
-            listener.setNeedClientAuth(true);
+            var parameters = listener.getSSLParameters();
+            configure(parameters);
+            parameters.setNeedClientAuth(true);
+            listener.setSSLParameters(parameters);
             listener.bind(address);
             return listener;
         } catch (IOException | RuntimeException | Error e) {
@@ -116,7 +145,7 @@ public final class ForwardingTls {
         var socket = (SSLSocket) context.getSocketFactory().createSocket();
         try {
             var parameters = socket.getSSLParameters();
-            parameters.setProtocols(new String[]{PROTOCOL});
+            configure(parameters);
             // JSSE's endpoint identification algorithm also works for raw TLS, without HTTP.
             parameters.setEndpointIdentificationAlgorithm("HTTPS");
             socket.setSSLParameters(parameters);

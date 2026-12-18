@@ -31,6 +31,7 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.REQUEST;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.RESPONSE;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol.TLS_V2;
 
 public class ForwardingTlsTest {
     @ClassRule public static final TemporaryFolder STORES = new TemporaryFolder();
@@ -61,7 +62,7 @@ public class ForwardingTlsTest {
                 }
             }, () -> {}, () -> {}).port();
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 1500),
+                    tls(RESPONSE, "hub", "trusted-request", 1500, TLS_V2),
                     session -> {
                         readers.incrementAndGet();
                         return proxy(session, LOOPBACK, targetPort, null);
@@ -76,10 +77,13 @@ public class ForwardingTlsTest {
             }
             noCertificate.init(null, trustManager.getTrustManagers(), null);
             try (var socket = (SSLSocket) noCertificate.getSocketFactory().createSocket()) {
+                var parameters = socket.getSSLParameters();
+                parameters.setApplicationProtocols(new String[]{TLS_V2.alpn});
+                socket.setSSLParameters(parameters);
                 assertRejected(socket, hubPort);
             }
             await(() -> hub.activeSessions() == 0);
-            try (var socket = tls(REQUEST, "untrusted", "trusted-hub", 3000).newClientSocket()) {
+            try (var socket = tls(REQUEST, "untrusted", "trusted-hub", 3000, TLS_V2).newClientSocket()) {
                 assertRejected(socket, hubPort);
             }
             await(() -> hub.activeSessions() == 0);
@@ -96,7 +100,7 @@ public class ForwardingTlsTest {
             assertEquals(0, readers.get());
             assertEquals(0, targetConnections.get());
 
-            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000);
+            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
             int requestPort = request.listen(0, 0, session -> proxy(session, "localhost", hubPort, requestTls),
                     () -> {}, () -> {}).port();
             try (var client = localClient(requestPort)) {
@@ -108,6 +112,66 @@ public class ForwardingTlsTest {
                 assertEquals(1, targetConnections.get());
             }
             await(() -> hub.activeSessions() == 0 && request.activeSessions() == 0);
+        }
+    }
+
+    @Test
+    public void v2HubRejectsMissingAndWrongAlpnBeforeCreatingReader() throws Exception {
+        var readers = new AtomicInteger();
+        try (var hub = new ForwardingTransport(1, 1)) {
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 3000, TLS_V2),
+                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+            var legacy = tls(REQUEST, "request", "trusted-hub", 3000);
+            try (var socket = legacy.newClientSocket()) {
+                assertRejected(socket, port);
+            }
+            await(() -> hub.activeSessions() == 0);
+            try (var socket = legacy.newClientSocket()) {
+                var parameters = socket.getSSLParameters();
+                parameters.setApplicationProtocols(new String[]{"port-forwarder/99"});
+                socket.setSSLParameters(parameters);
+                assertRejected(socket, port);
+            }
+            await(() -> hub.activeSessions() == 0);
+            assertEquals(0, readers.get());
+        }
+    }
+
+    @Test
+    public void v2RequestDoesNotSendApplicationBytesToLegacyHub() throws Exception {
+        var legacyReads = new AtomicInteger();
+        try (var hub = new ForwardingTransport(1, 1);
+             var request = new ForwardingTransport(1, 1)) {
+            int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(RESPONSE, "hub", "trusted-request", 3000),
+                    session -> new Reader() {
+                        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+                            legacyReads.incrementAndGet();
+                            return super.read(writer, id, bytes, len);
+                        }
+                    }, () -> {}, () -> {}).port();
+            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
+            int port = request.listen(0, 0, session -> proxy(session, "localhost", hubPort, requestTls),
+                    () -> {}, () -> {}).port();
+            try (var client = localClient(port)) {
+                client.getOutputStream().write(37);
+                assertClosed(client);
+            }
+            await(() -> request.activeSessions() == 0 && hub.activeSessions() == 0);
+            assertEquals(0, legacyReads.get());
+        }
+    }
+
+    @Test
+    public void v2RequiresTlsAndUnknownWireProtocolIsRejected() {
+        for (var side : ForwardUtils.ConfigSide.values()) {
+            for (var protocol : List.of("tls-v2", "tls-v3", true)) {
+                var failure = assertThrows(IOException.class, () -> ForwardingTls.fromConfig(
+                        Map.of("wireProtocol", protocol, "tls", Map.of("enabled", false)), side,
+                        name -> { throw new AssertionError("Should reject before loading credentials"); }));
+                assertTrue(failure.getMessage().contains("wireProtocol"));
+            }
         }
     }
 
@@ -211,10 +275,17 @@ public class ForwardingTlsTest {
     }
 
     private static ForwardingTls tls(ForwardUtils.ConfigSide side, String key, String trust, int timeout) throws IOException {
-        return ForwardingTls.fromConfig(Map.of("tls", Map.of(
+        return tls(side, key, trust, timeout, null);
+    }
+
+    private static ForwardingTls tls(ForwardUtils.ConfigSide side, String key, String trust, int timeout,
+                                     ForwardingWireProtocol protocol) throws IOException {
+        var tls = Map.of(
                 "keyStore", store(key).toString(), "keyStorePasswordEnv", "KEY_PASSWORD",
                 "trustStore", store(trust).toString(), "trustStorePasswordEnv", "TRUST_PASSWORD",
-                "handshakeTimeoutMillis", timeout)), side, name -> PASSWORD).orElseThrow();
+                "handshakeTimeoutMillis", timeout);
+        var config = protocol == null ? Map.of("tls", tls) : Map.of("tls", tls, "wireProtocol", protocol.toString());
+        return ForwardingTls.fromConfig(config, side, name -> PASSWORD).orElseThrow();
     }
 
     private static Socket localClient(int port) throws IOException {

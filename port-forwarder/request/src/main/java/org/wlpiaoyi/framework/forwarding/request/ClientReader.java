@@ -1,8 +1,8 @@
 package org.wlpiaoyi.framework.forwarding.request;
 
 import lombok.extern.slf4j.Slf4j;
-import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingLog;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.BufferCaches;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.ResponseMessage;
 import org.wlpiaoyi.framework.utils.socket.IReader;
@@ -16,8 +16,8 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
  * 职责：
  * <ul>
  *   <li>处理 TCP 粘包/拆包：使用 {@link BufferCaches} 累积字节，直到凑齐完整一帧。</li>
- *   <li>解析 {@link ResponseMessage}，用 {@link SecurityUtils#getSecurity()} 解密数据。</li>
- *   <li>将解密后的明文通过 {@link #serverWriter} 回写给本地浏览器/客户端。</li>
+ *   <li>解析 {@link ResponseMessage}，仅按 legacy-v1 解密载荷。</li>
+ *   <li>通过 {@link #serverWriter} 将业务字节回写给本地客户端。</li>
  *   <li>Hub 连接结束时，级联关闭浏览器侧连接，保证生命周期对齐。</li>
  * </ul>
  * </p>
@@ -27,6 +27,7 @@ public class ClientReader implements IReader {
 
     /** 用于将解密后的数据回写给本地浏览器/客户端 */
     private final IWriter serverWriter;
+    private final ForwardingWireProtocol wireProtocol;
 
     /** 当前监听的本地端口号（用于流量统计） */
     private final int listenPort;
@@ -37,9 +38,10 @@ public class ClientReader implements IReader {
     /** 粘包/拆包缓冲区，负责从 TCP 流中组装完整的消息帧 */
     private final BufferCaches bufferCaches = new BufferCaches();
 
-    public ClientReader(IWriter serverWriter, int listenPort) {
+    public ClientReader(IWriter serverWriter, int listenPort, ForwardingWireProtocol wireProtocol) {
         this.serverWriter = serverWriter;
         this.listenPort = listenPort;
+        this.wireProtocol = wireProtocol;
     }
 
     /**
@@ -114,8 +116,8 @@ public class ClientReader implements IReader {
      * <ol>
      *   <li>通过 {@link BufferCaches#loadIfNeed} 检查当前字节是否凑齐完整帧。</li>
      *   <li>若帧不完整（{@code cOff == -1}），返回 0，等待下一次 read 回调。</li>
-     *   <li>帧完整后，用 {@link ResponseMessage#formatBytes} 解析消息头与加密数据。</li>
-     *   <li>调用 {@link SecurityUtils#getSecurity()#decrypt} 解密。</li>
+     *   <li>帧完整后，用 {@link ResponseMessage#formatBytes} 解析消息头与载荷。</li>
+     *   <li>仅当协议为 legacy-v1 时解密载荷。</li>
      *   <li>将明文通过 {@link #serverWriter} 写回浏览器。</li>
      * </ol>
      * </p>
@@ -151,24 +153,20 @@ public class ClientReader implements IReader {
             message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
-            byte[] enc = message.getData();
-            if (enc == null || enc.length == 0) {
+            byte[] payload = message.getData();
+            if (payload == null || payload.length == 0) {
                 log.debug("[fw-req] hub->client empty-payload clientId={} wireMsgId={} wireDeclaredLen={} (no write to browser)",
                         clientId, message.getId(), message.getLen());
                 return cOff;
             }
 
-            // 解密并回写给浏览器
-            var data = SecurityUtils.getSecurity().decrypt(enc, 0, enc.length);
+            var data = wireProtocol == ForwardingWireProtocol.TLS_V2
+                    ? payload : SecurityUtils.getSecurity().decrypt(payload, 0, payload.length);
             ForwardingPortStats.addBytesDown(listenPort, data.length);
             this.serverWriter.write(clientId, data, data.length);
 
-            if (log.isDebugEnabled()) {
-                log.debug("[fw-req] hub->client delivered clientId={} respMsgId={} wireDeclaredLen={} encLen={} plainLen={} wireHeadHex={} plainPreviewHex={}",
-                        clientId, message.getId(), frameLength, enc.length, data.length,
-                        ForwardingLog.hexPreview(this.bufferCaches.getBuffers(), 0, frameLength, 16),
-                        ForwardingLog.hexPreview(data, 0, data.length, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
-            }
+            log.debug("[fw-req] hub->client delivered clientId={} respMsgId={} protocol={} frameLen={} dataLen={}",
+                    clientId, message.getId(), wireProtocol, frameLength, data.length);
             return cOff;
         } finally {
             // 若已处理完一帧，重置缓冲区准备接收下一帧
