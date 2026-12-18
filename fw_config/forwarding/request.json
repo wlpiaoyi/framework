@@ -29,13 +29,8 @@
       "name": "公司开发电脑Ubuntu",
       "host": "10.124.10.65:22"
     },
-    "38080": {
-      "name": "Jekins",
-      "host": "10.124.10.35:28080"
-    },
-    "13522": {
-      "name": "Jekins-SSH",
-      "host": "10.124.10.35:22"
-    }
+    "include":[
+      "PJ.request.json"
+    ]
   }
 }

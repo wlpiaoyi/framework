@@ -2,11 +2,9 @@ package org.wlpiaoyi.framework.forwarding.utils.socket;
 
 import lombok.Getter;
 import org.wlpiaoyi.framework.utils.MapUtils;
-import org.wlpiaoyi.framework.utils.data.ReaderUtils;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import java.nio.file.Path;
 import java.util.Map;
 
 /**
@@ -45,21 +43,13 @@ public class ForwardUtils {
     /**
      * 加载配置文件并应用日志级别。
      * <p>
-     * 将 JSON 配置解析为 Map 后设为不可变，并触发 {@link ForwardingLogging#applyFromConfig()}
-     * 根据 {@code logEnabled} 调整日志输出行为。
+     * 加载配置并展开 request 的 {@code dict.include}，全部成功后才替换当前配置。
      * </p>
      *
      * @throws IOException 读取配置文件失败时抛出
      */
     public static void loadMap(ConfigSide side) throws IOException {
-        Map config;
-        try {
-            config = ReaderUtils.loadMap(side.path, StandardCharsets.UTF_8);
-        } catch (IOException | RuntimeException e) {
-            throw new IOException("Cannot read forwarding config: " + side.path, e);
-        }
-        if (config == null) throw new IOException("Empty forwarding config: " + side.path);
-        CONFIG_MAP = Collections.unmodifiableMap(config);
+        CONFIG_MAP = ForwardingConfigLoader.load(Path.of(side.path), side);
         ForwardingLogging.applyFromConfig();
     }
 
