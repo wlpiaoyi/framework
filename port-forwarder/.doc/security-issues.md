@@ -19,7 +19,7 @@
 
 ## 3. 严重：默认私钥已进入 Git 历史，生成工具还会打印私钥
 
-- `fw_config/forwarding/config.json` 默认引用 `fw_config/forwarding/key.pri`，该文件已被 Git 跟踪且存在于提交历史中。
+- `fw_config/forwarding/response.json` 默认引用 `fw_config/forwarding/key.pri`，该文件已被 Git 跟踪且存在于提交历史中。
 - `Security.keyGenerator()` 以 INFO 级别打印生成的私钥，可能进入控制台、文件或集中日志。
 - **整改**：凡部署复用了仓库密钥，应按已泄露处理，立即轮换并停用旧密钥。新密钥通过部署环境的密钥存储或受限文件注入，不提交到 Git，也不输出到日志。清理仓库文件与检查日志留存不能代替轮换。
 

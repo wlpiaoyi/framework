@@ -11,7 +11,7 @@ import java.util.Map;
 /**
  * 转发框架的运行时日志动态开关。
  * <p>
- * 根据 {@code fw_config/forwarding/config.json} 中的 {@code logEnabled} 字段，
+ * 根据当前进程配置（{@code request.json} 或 {@code response.json}）中的 {@code logEnabled} 字段，
  * 在加载配置后动态调整 Logback 日志级别：
  * <ul>
  *   <li>{@code true}（默认）：正常输出日志，停止控制台监控面板。</li>

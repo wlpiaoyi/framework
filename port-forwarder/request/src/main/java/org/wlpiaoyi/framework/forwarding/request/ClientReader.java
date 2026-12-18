@@ -12,8 +12,7 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 /**
  * request 侧用于读取 response 模块（Hub）回传数据的处理器。
  * <p>
- * 每个 {@link ServerReader#getClient} 创建的到 Hub 的 {@link org.wlpiaoyi.framework.utils.socket.client.SocketClient}
- * 都会绑定一个 {@code ClientReader} 实例。
+ * 每个到 Hub 的出站连接都由单独的读任务调用一个 {@code ClientReader} 实例。
  * 职责：
  * <ul>
  *   <li>处理 TCP 粘包/拆包：使用 {@link BufferCaches} 累积字节，直到凑齐完整一帧。</li>
@@ -71,7 +70,7 @@ public class ClientReader implements IReader {
      * @return 固定返回 0
      */
     @Override
-    public synchronized int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
+    public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
         int off = this.read(writer, clientId, readBytes, 0, readLen);
         while (off > 0) {
             off = this.read(writer, clientId, readBytes, off, readLen);
@@ -105,9 +104,7 @@ public class ClientReader implements IReader {
      */
     @Override
     public void end(int clientId) {
-        log.info("[fw-req] hub-read-end clientId={} (cascade-close browser peer)", clientId);
-        // Hub 已结束（通常因 response 侧目标关闭后关了 Hub）：关闭浏览器侧 TCP，与上游生命周期对齐
-        this.serverWriter.closeSocket(clientId);
+        log.info("[fw-req] hub-read-end clientId={}", clientId);
     }
 
     /**

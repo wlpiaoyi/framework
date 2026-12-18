@@ -1,0 +1,41 @@
+{
+  "host": "aig.portfoword.com:30010",
+  "host1": "127.0.0.1:8282",
+  "logEnabled": true,
+  "timeOut": 3600,
+  "publicKey": "fw_config/forwarding/key.pub",
+  "dict": {
+    "13306": {
+      "name": "database",
+      "host": "10.124.10.62:13306"
+    },
+    "30001": {
+      "name": "aigLab",
+      "host": "10.28.136.142:30001"
+    },
+    "18848": {
+      "name": "Nacos8848",
+      "host": "10.124.10.61:18848"
+    },
+    "19848": {
+      "name": "Nacos9848",
+      "host": "10.124.10.61:19848"
+    },
+    "16379": {
+      "name": "Redis",
+      "host": "10.124.10.61:16379"
+    },
+    "16522": {
+      "name": "公司开发电脑Ubuntu",
+      "host": "10.124.10.65:22"
+    },
+    "38080": {
+      "name": "Jekins",
+      "host": "10.124.10.35:28080"
+    },
+    "13522": {
+      "name": "Jekins-SSH",
+      "host": "10.124.10.35:22"
+    }
+  }
+}

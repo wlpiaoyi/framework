@@ -8,12 +8,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * 转发框架的全局配置加载与常量工具类。
  * <p>
- * 负责从 {@code fw_config/forwarding/config.json} 读取配置，提供全局常量、
+ * 负责加载 request 或 response 专用配置，提供全局常量、
  * 以及快捷访问配置字段的方法（如 response 地址、端口映射字典、日志开关等）。
  * </p>
  */
@@ -22,8 +21,16 @@ public class ForwardUtils {
 //    public static final int MAX_CACHE_SIZE = 1024 * 1024 * 20;
 //    public static final int BUFF_CACHE_SIZE = 1024 * 1024 * 10;
 
-    /** 配置文件相对路径 */
-    protected static final String CONFIG_PATH = "fw_config/forwarding/config.json";
+    public enum ConfigSide {
+        REQUEST("fw_config/forwarding/request.json"),
+        RESPONSE("fw_config/forwarding/response.json");
+
+        private final String path;
+
+        ConfigSide(String path) {
+            this.path = path;
+        }
+    }
 
     /** Socket 读写缓冲区的默认大小 */
     public static final int BUFF_CACHE_SIZE = 4096;         // 1024 字节
@@ -44,15 +51,20 @@ public class ForwardUtils {
      *
      * @throws IOException 读取配置文件失败时抛出
      */
-    public static void loadMap() throws IOException {
-        CONFIG_MAP = Collections.unmodifiableMap(
-                Objects.requireNonNull(ReaderUtils.loadMap(CONFIG_PATH, StandardCharsets.UTF_8))
-        );
+    public static void loadMap(ConfigSide side) throws IOException {
+        Map config;
+        try {
+            config = ReaderUtils.loadMap(side.path, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            throw new IOException("Cannot read forwarding config: " + side.path, e);
+        }
+        if (config == null) throw new IOException("Empty forwarding config: " + side.path);
+        CONFIG_MAP = Collections.unmodifiableMap(config);
         ForwardingLogging.applyFromConfig();
     }
 
     /**
-     * 获取 response 模块（Hub）监听地址。
+     * 获取 request 连接 response 模块（Hub）时使用的地址。
      * <p>
      * 对应配置中的 {@code host} 字段，格式通常为 {@code ip:port}。
      * </p>
@@ -61,6 +73,16 @@ public class ForwardUtils {
      */
     public static String getResponseServerAddress() {
         return MapUtils.getString(CONFIG_MAP, "host");
+    }
+
+    /** 获取 response.json 中的监听端口。 */
+    public static int getResponseListenPort() throws IOException {
+        Object port = CONFIG_MAP.get("port");
+        if (port instanceof Number number) {
+            double value = number.doubleValue();
+            if (value >= 1 && value <= 65535 && value == Math.rint(value)) return (int) value;
+        }
+        throw new IOException("Expected an integer port from 1 to 65535 in " + ConfigSide.RESPONSE.path);
     }
 
     /**

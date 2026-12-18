@@ -11,14 +11,13 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 /**
  * response 侧用于读取真实目标服务器响应数据的处理器。
  * <p>
- * 每个 {@link ServerReader#getClient} 创建的到目标的 {@link org.wlpiaoyi.framework.utils.socket.client.SocketClient}
- * 都会绑定一个 {@code ClientReader} 实例。
+ * 每个到目标的出站连接都由单独的读任务调用一个 {@code ClientReader} 实例。
  * 职责：
  * <ul>
  *   <li>读取目标服务器返回的原始字节。</li>
  *   <li>使用 {@link SecurityUtils#getSecurity()} 加密数据，封装为 {@link ResponseMessage}。</li>
  *   <li>通过 {@link #serverWriter} 将加密后的消息写回给 request 模块（Hub）。</li>
- *   <li>目标连接结束时，级联关闭 Hub 会话，保证 request 侧能感知并关闭浏览器连接。</li>
+ *   <li>目标连接结束后，由传输层关闭整个会话。</li>
  * </ul>
  * </p>
  */
@@ -56,7 +55,7 @@ public class ClientReader implements IReader {
      * 收到目标服务器响应数据时的回调。
      * <p>
      * 将原始数据加密后封装为 {@link ResponseMessage}，通过 {@link #serverWriter} 写回 Hub。
-     * 使用 {@code synchronized} 保证同一客户端的消息顺序写入。
+     * 同一客户端的消息由同一个读任务按顺序处理。
      * </p>
      *
      * @param writer   目标侧 writer（当前未使用）
@@ -66,7 +65,7 @@ public class ClientReader implements IReader {
      * @return 固定返回 0
      */
     @Override
-    public synchronized int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
+    public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
         this.messageId++;
         if (this.messageId < 0) this.messageId = 1;
 
@@ -114,16 +113,13 @@ public class ClientReader implements IReader {
     /**
      * 目标连接正常结束时的回调。
      * <p>
-     * 关键级联关闭逻辑：目标服务器已 FIN 时，主动关闭本侧与 request 的 Hub 会话 TCP 连接，
-     * 使 request 上读取 Hub 的线程结束，进而关闭浏览器/源连接。
+     * 回调结束后，传输层关闭与 request 的 Hub 连接，通知 request 侧结束转发。
      * </p>
      *
      * @param clientId 连接唯一标识
      */
     @Override
     public void end(int clientId) {
-        log.info("[fw-res] target-read-end clientId={} (cascade-close hub toward request)", clientId);
-        // 转发目标已 FIN：关闭本侧 Hub 会话 TCP，使 request 上读 Hub 的线程结束并关闭浏览器
-        this.serverWriter.closeSocket(clientId);
+        log.info("[fw-res] target-read-end clientId={}", clientId);
     }
 }

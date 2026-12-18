@@ -1,20 +1,17 @@
 package org.wlpiaoyi.framework.forwarding.response;
 
 import lombok.extern.slf4j.Slf4j;
-import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingLog;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.BufferCaches;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.RequestMessage;
-import org.wlpiaoyi.framework.utils.MapUtils;
-import org.wlpiaoyi.framework.utils.ValueUtils;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
-import org.wlpiaoyi.framework.utils.socket.client.SocketClient;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * response 侧用于读取 request 模块（Hub）数据的处理器。
@@ -24,23 +21,28 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *   <li><b>粘包处理</b>：使用 {@link BufferCaches} 组装完整帧。</li>
  *   <li><b>解析请求</b>：将字节流反序列化为 {@link RequestMessage}，提取目标 host/port 与加密数据。</li>
- *   <li><b>解密转发</b>：使用 {@link SecurityUtils#getSecurity()} 解密，通过 {@link SocketClient} 发送给真实目标。</li>
- *   <li><b>目标连接管理</b>：按 {@code clientId:host:port} 缓存到目标的连接，避免重复建连。</li>
- *   <li><b>级联清理</b>：Hub 连接断开时，关闭所有关联的目标连接。</li>
+ *   <li><b>解密转发</b>：使用 {@link SecurityUtils#getSecurity()} 解密，并发送给目标。</li>
+ *   <li>按目标地址缓存连接，socket 由 {@link ForwardingTransport.Session} 统一关闭。</li>
  * </ul>
  * </p>
  */
 @Slf4j
 public class ServerReader implements IReader {
 
-    /** 缓存到真实目标服务器的连接，key = "clientId:targetHost:targetPort" */
-    private final Map<String, SocketClient> clientContentDict = new ConcurrentHashMap<>();
+    private final ForwardingTransport.Session session;
+
+    /** 仅由本会话的入站读任务访问。 */
+    private final Map<String, IWriter> targetWriters = new HashMap<>();
 
     /** 消息序号计数器 */
     private int messageId = 0;
 
     /** 粘包/拆包缓冲区 */
     private final BufferCaches bufferCaches = new BufferCaches();
+
+    public ServerReader(ForwardingTransport.Session session) {
+        this.session = session;
+    }
 
     /**
      * Hub 新连接建立时的回调。
@@ -66,22 +68,20 @@ public class ServerReader implements IReader {
      * @param clientId 连接唯一标识
      * @param readBytes 读取到的字节数组
      * @param readLen   本次读取有效长度
-     * @return 固定返回 0
+     * @return 正常返回 0，目标建连失败返回 -1 结束会话
      */
     @Override
     public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
-        if(ForwardUtils.isLogEnabled()){
-            log.debug("[fw-res] peer-read clientId={} msgLen={} msg={}", clientId, readLen, ForwardingLog.hexPreview(readBytes));
-        }
-        long len = ValueUtils.byteToLong(readBytes, 0, 4);
-        if(len > ForwardUtils.BUFF_CACHE_SIZE * 4 || len < 0){
-            System.out.println();
+        if (readLen == 0) return 0;
+        if (log.isDebugEnabled()) {
+            log.debug("[fw-res] peer-read clientId={} msgLen={} msg={}", clientId, readLen,
+                    ForwardingLog.hexPreview(readBytes, 0, readLen, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
         }
         int off = this.read(writer, clientId, readBytes, 0, readLen);
         while (off > 0) {
             off = this.read(writer, clientId, readBytes, off, readLen);
         }
-        return 0;
+        return off;
     }
 
     /**
@@ -100,10 +100,6 @@ public class ServerReader implements IReader {
         } else {
             log.error("[fw-res] peer-error clientId={}", clientId, e);
         }
-        synchronized (this.clientContentDict) {
-            this.clientContentDict.forEach((k, v) -> v.disConnect());
-            this.clientContentDict.clear();
-        }
     }
 
     /**
@@ -117,48 +113,21 @@ public class ServerReader implements IReader {
     @Override
     public void end(int clientId) {
         log.info("[fw-res] peer-close clientId={}", clientId);
-        synchronized (this.clientContentDict) {
-            this.clientContentDict.forEach((k, v) -> v.disConnect());
-            this.clientContentDict.clear();
-        }
     }
 
-    /**
-     * 获取或创建到真实目标服务器的 {@link SocketClient}。
-     * <p>
-     * 使用 {@code clientId:respHost:respPort} 作为 key 缓存连接。
-     * 新创建的客户端会绑定 {@link ClientReader} 用于读取目标响应并加密回传。
-     * </p>
-     *
-     * @param clientId     Hub 连接 ID
-     * @param respHost     真实目标主机
-     * @param respPort     真实目标端口
-     * @param serverWriter 用于回写给 Hub 的 writer（传递给 ClientReader）
-     * @return 已连接的 {@link SocketClient}，若连接失败返回 null
-     */
-    private SocketClient getClient(int clientId, String respHost, int respPort, IWriter serverWriter) {
-        final String key = clientId + ":" + respHost + ":" + respPort;
-        return this.clientContentDict.compute(key, (k, v) -> {
-            if (v != null) {
-                return v; // 复用已有连接
-            }
-            int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
-            SocketClient socketClient = new SocketClient(respHost, respPort, timeOut, clientId,
-                    ForwardUtils.BUFF_CACHE_SIZE, new ClientReader(serverWriter));
-            try {
-                socketClient.connect();
-                // 注册断开回调：目标连接断开后从缓存中移除
-                socketClient.asyncRun(() -> {
-                    this.clientContentDict.remove(key);
-                    log.debug("[fw-res] target-client-removed-from-map clientId={} key={}", clientId, key);
-                });
-                log.info("[fw-res] target-channel-open clientId={} target={}:{}", clientId, respHost, respPort);
-                return socketClient;
-            } catch (IOException e) {
-                log.error("[fw-res] target-connect-fail clientId={} target={}:{}", clientId, respHost, respPort, e);
-                return null;
-            }
-        });
+    private IWriter getTargetWriter(int clientId, String host, int port, IWriter serverWriter) {
+        String key = host + ":" + port;
+        IWriter targetWriter = targetWriters.get(key);
+        if (targetWriter != null) return targetWriter;
+        try {
+            targetWriter = session.connect(host, port, new ClientReader(serverWriter));
+            targetWriters.put(key, targetWriter);
+            log.info("[fw-res] target-channel-open clientId={} target={}:{}", clientId, host, port);
+            return targetWriter;
+        } catch (IOException e) {
+            log.error("[fw-res] target-connect-fail clientId={} target={}:{}", clientId, host, port, e);
+            return null;
+        }
     }
 
     /**
@@ -169,7 +138,7 @@ public class ServerReader implements IReader {
      *   <li>通过 {@link BufferCaches#loadIfNeed} 组装完整帧。</li>
      *   <li>解析 {@link RequestMessage}，校验消息合法性。</li>
      *   <li>解密数据（若有）。</li>
-     *   <li>获取或创建到目标服务器的 {@link SocketClient}，将明文写入。</li>
+     *   <li>获取或创建到目标服务器的连接，将明文写入。</li>
      * </ol>
      * </p>
      *
@@ -178,7 +147,7 @@ public class ServerReader implements IReader {
      * @param bytes    字节数组
      * @param off      本次处理起始偏移
      * @param len      数组总长度
-     * @return 下一帧起始偏移；若帧不完整返回 0
+     * @return 下一帧起始偏移；若帧不完整返回 0，建连失败返回 -1
      */
     private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
         int cOff = -1;
@@ -210,11 +179,8 @@ public class ServerReader implements IReader {
             }
 
             // 获取或创建到真实目标的连接
-            var client = this.getClient(clientId, message.getHost(), message.getPort(), writer);
-            if (client == null) {
-                log.warn("[fw-res] target unavailable, drop frame clientId={} target={}:{}", clientId, message.getHost(), message.getPort());
-                return cOff;
-            }
+            IWriter targetWriter = this.getTargetWriter(clientId, message.getHost(), message.getPort(), writer);
+            if (targetWriter == null) return -1;
 
             // 有数据则解密并转发给目标
             if (message.getData() != null && message.getData().length > 0) {
@@ -226,12 +192,7 @@ public class ServerReader implements IReader {
                         clientId, message.getId(), message.getHost(), message.getPort(), data.length,
                         ForwardingLog.hexPreview(data, 0, data.length, ForwardingLog.DEFAULT_HEX_PREVIEW_BYTES));
 
-                var tw = client.getWriter();
-                if (tw == null) {
-                    log.warn("[fw-res] target writer missing clientId={} target={}:{}", clientId, message.getHost(), message.getPort());
-                    return cOff;
-                }
-                tw.write(clientId, data, data.length);
+                targetWriter.write(clientId, data, data.length);
             } else {
                 log.debug("[fw-res] request no-payload clientId={} msgId={} target={}:{}",
                         clientId, message.getId(), message.getHost(), message.getPort());

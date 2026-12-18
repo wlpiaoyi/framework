@@ -2,8 +2,10 @@ package org.wlpiaoyi.framework.forwarding.response;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.utils.MapUtils;
-import org.wlpiaoyi.framework.utils.socket.server.SocketServer;
+
+import java.io.IOException;
 
 /**
  * response 模块的核心服务端启动器。
@@ -16,10 +18,9 @@ import org.wlpiaoyi.framework.utils.socket.server.SocketServer;
  * </p>
  */
 @Slf4j
-public class Server {
+public class Server implements AutoCloseable {
 
-    /** 封装的底层 SocketServer */
-    private final SocketServer server;
+    private final ForwardingTransport transport = ForwardingTransport.fromConfig();
 
     /** 当前监听的端口号 */
     private final int listenPort;
@@ -31,10 +32,6 @@ public class Server {
      */
     public Server(int port) {
         this.listenPort = port;
-        int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
-        // 构建 SocketServer：绑定端口，设置超时，每个新连接使用 ServerReader 处理
-        this.server = SocketServer.build(port, ForwardUtils.BUFF_CACHE_SIZE, timeOut)
-                .setLoadReader(clientId -> new ServerReader());
     }
 
     /**
@@ -42,9 +39,17 @@ public class Server {
      *
      * @throws InterruptedException 若主线程被中断
      */
-    public void run() throws InterruptedException {
+    public void run() throws IOException, InterruptedException {
+        int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
         log.info("[fw-res] bootstrap listenPort={} buffer={}B timeout={}s",
-                listenPort, ForwardUtils.BUFF_CACHE_SIZE, MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60));
-        this.server.start();
+                listenPort, ForwardUtils.BUFF_CACHE_SIZE, timeOut);
+        transport.listen(listenPort, timeOut, ServerReader::new,
+                () -> log.info("[fw-res] listening port={}", listenPort),
+                () -> log.info("[fw-res] listener stopped port={}", listenPort)).await();
+    }
+
+    @Override
+    public void close() {
+        transport.close();
     }
 }
