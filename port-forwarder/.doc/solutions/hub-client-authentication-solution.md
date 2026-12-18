@@ -19,7 +19,7 @@
 - **response**：保留 `port`，新增显式 `bindAddress`；TLS 配置包含 Hub 证书及私钥、专用于签发受信 request 证书的信任根、握手时限。
 - **request**：保留连接 Hub 的 `host` 与原有 `dict`；TLS 配置包含本实例的证书及私钥、用于校验 Hub 证书的信任根、建连及握手时限。
 - 每个 request 实例使用独立证书和私钥。通过部署环境提供密钥库和密码，不把私钥或密码提交到 Git，也不记录到日志。不要让 Hub 默认信任系统公共 CA。
-- 两端通过 `tls.enabled` 选择同一种模式。默认启用 mTLS；必须显式设置为 `false` 才使用无 mTLS 的原有 TCP 转发。不会在同一端口自动识别或回退到另一种模式。
+- 两端通过 `tls.enabled` 选择同一种模式。默认启用 mTLS；只有 `legacy-v1` 支持显式设置为 `false` 后使用原有 TCP 转发。仓库示例使用 `tls-v2`，必须启用 mTLS。不会在同一端口自动识别或回退到另一种模式。
 - 具体 PKCS#12 字段和密码环境变量见 [配置说明](../configuration.md#hub-双向-tls)及仓库中的两端配置示例。
 
 ## 验收

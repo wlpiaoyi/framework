@@ -7,7 +7,7 @@
 
 两个文件都可独立设置 `logEnabled`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
-升级旧部署时，将原 `config.json` 里的 `host`、`dict` 和 `publicKey` 迁到 request；取原 `host` 的端口作为 response 的 `port`，并将 `privateKey` 迁到 response。其余通用参数按需分别保留。新版不再读取 `config.json`；两端都需配置以下 TLS 模式。
+升级旧部署时，将原 `config.json` 里的 `host`、`dict` 迁到 request，并将原 `host` 的端口用作 response 的 `port`。其余通用参数按需分别保留。新版不再读取 `config.json`。不要迁移曾随仓库提供的 RSA 密钥；按下文切换到 `tls-v2`。
 
 ## Hub 双向 TLS
 
@@ -15,7 +15,7 @@
 
 `request.json` 和 `response.json` 的 `tls.enabled` 为布尔值，默认 `true`。两端必须设成一致，修改后重启两端。启用时必须提供下面的 TLS 凭据；缺少配置或握手失败不会自动切回 TCP。
 
-若要显式关闭 mTLS，两端都可以将整个 `tls` 对象改为：
+只有 `legacy-v1` 支持关闭 mTLS。确需兼容时，先在两端配置 `wireProtocol: legacy-v1` 和各自的配对 RSA 密钥路径，再将两个 `tls` 对象改为：
 
 ```json
 "tls": { "enabled": false }
@@ -34,12 +34,14 @@
 
 ## Hub 转发协议版本
 
-`wireProtocol` 是 `request.json` 和 `response.json` 的顶层字段，与 `tls` 同级。
+`wireProtocol` 是 `request.json` 和 `response.json` 的顶层字段，与 `tls` 同级。仓库两份示例均显式配置 `tls-v2`；已有配置如果不填，仍按 `legacy-v1` 解析。
 
-- 不填或填写 `"legacy-v1"`：保留原有帧加密和 `publicKey` / `privateKey`，TLS 开关仍按上面的配置生效。
+- 不填或填写 `"legacy-v1"`：必须自行配置配对的 `publicKey` / `privateKey`，仓库不再提供默认密钥，也不再提供旧的 RSA 生成入口。把私钥放在仅运行帐号可读的外部目录，或本地 Git 忽略的 `fw_config/forwarding/legacy-keys/`。不要使用仓库历史中的密钥。
 - 填写 `"tls-v2"`：必须启用 TLS 1.3 双向认证，转发载荷仅由 TLS 加密，不读取旧的 `publicKey` / `privateKey`，可删除这两个旧配置项。TLS 的 PKCS#12 凭据和密码环境变量仍需保留。
 
 切换时，在两个配置文件的顶层都添加 `"wireProtocol": "tls-v2"`，保留各自现有的 `tls` 对象及其凭据字段，并确认 `tls.enabled` 为 `true`（也可以省略 `enabled`，默认开启）。协调重启两端；只有协商出 `port-forwarder/2` 才会开始传输应用帧。版本不匹配会断开，`tls-v2` 加 `tls.enabled: false` 会阻止启动，均不会降级。详见 [Hub 回程流量保密修复方案](solutions/hub-return-traffic-confidentiality-solution.md)。
+
+如果部署曾使用仓库自带的 RSA 密钥，切换后停用旧部署并移除旧密钥文件。无法立即迁移的 `legacy-v1` 部署须同步更换 Hub 私钥和所有 request 的配对公钥。仅删除 Git 当前版本的文件不会让历史密钥失效。
 
 ## 按文件拆分 request 转发端口
 

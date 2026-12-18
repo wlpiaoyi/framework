@@ -2,7 +2,7 @@
 
 本文使用 JDK 21 自带的 `keytool`，为一组 request 和 Hub（response）分别生成自签名证书，两端只信任对方的证书。不需要先搭建 CA；如果有多台 request，可以改用专用于客户端认证的 CA，并为每台 request 单独签发证书。
 
-以下命令使用 PowerShell。`$TlsDir` 是生成目录：`'tls'` 表示当前目录下的 `tls`，而仓库配置示例从仓库根目录读取 `fw_config/forwarding/tls/`。部署时让生成目录与配置一致；不要覆盖正在使用的凭据。这些 TLS 文件也不替换现有帧加密的 `key.pri` / `key.pub`。
+以下命令使用 PowerShell。`$TlsDir` 是生成目录：`'tls'` 表示当前目录下的 `tls`，而仓库配置示例从仓库根目录读取 `fw_config/forwarding/tls/`。部署时让生成目录与配置一致；不要覆盖正在使用的凭据。仓库示例使用 `tls-v2`，只需要 TLS 凭据，不需要旧的帧加密密钥。兼容旧协议时，TLS 凭据不能用作 `publicKey` / `privateKey`。
 
 ## 1. 生成密码
 

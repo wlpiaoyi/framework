@@ -3,7 +3,7 @@
   "port": 8282,
   "logEnabled": true,
   "timeOut": 3600,
-  "privateKey": "fw_config/forwarding/key.pri",
+  "wireProtocol": "tls-v2",
   "tls": {
     "enabled": true,
     "keyStore": "fw_config/forwarding/tls/response.p12",

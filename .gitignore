@@ -42,6 +42,9 @@ fw_config/selenium/chromedriver
 fw_config/selenium/chromedriver
 fw_config/selenium/cur_date.dat
 fw_config/forwarding/tls/
+/fw_config/forwarding/key.pri
+/fw_config/forwarding/key.pub
+/fw_config/forwarding/legacy-keys/
 forwarding/client.socket/target/
 forwarding/response/target/
 forwarding/utils.socket/target/

@@ -3,7 +3,7 @@
   "host1": "127.0.0.1:8282",
   "logEnabled": true,
   "timeOut": 3600,
-  "publicKey": "fw_config/forwarding/key.pub",
+  "wireProtocol": "tls-v2",
   "tls": {
     "enabled": true,
     "keyStore": "fw_config/forwarding/tls/request.p12",
