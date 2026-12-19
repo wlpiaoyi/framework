@@ -11,9 +11,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * request 侧各转发监听端口的连接数与流量统计（用于静默模式控制台表格）。
+ * request 侧各转发监听端口的连接数与流量统计（用于控制台监控面板）。
  * <p>
- * 仅在 {@code logEnabled=false} 时生效，为 {@link ForwardingConsoleDashboard} 提供数据源。
+ * 仅在 {@code outputMode=dashboard} 时生效，为 {@link ForwardingConsoleDashboard} 提供数据源。
  * 使用 {@link ConcurrentHashMap} + {@link AtomicInteger} + {@link LongAdder} 保证高并发线程安全。
  * </p>
  */
@@ -49,9 +49,9 @@ public final class ForwardingPortStats {
         volatile long snapUp;
         volatile long snapDown;
         volatile long snapTimeNanos;
-        /** 上行速率（字节/秒），由静默模式控制台定时任务每秒更新 */
+        /** 上行速率（字节/秒），由控制台面板定时任务每秒更新 */
         public volatile double upRateBps;
-        /** 下行速率（字节/秒），由静默模式控制台定时任务每秒更新 */
+        /** 下行速率（字节/秒），由控制台面板定时任务每秒更新 */
         public volatile double downRateBps;
 
         Row(int port, String name) {
@@ -126,7 +126,7 @@ public final class ForwardingPortStats {
 
     /** 标记指定端口监听已启动 */
     public static void markListenRunning(int port) {
-        if (!ForwardUtils.isLogEnabled()) {
+        if (ForwardUtils.isDashboardEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
                 r.listenState = ListenState.RUNNING;
@@ -136,7 +136,7 @@ public final class ForwardingPortStats {
 
     /** 标记指定端口监听已停止 */
     public static void markListenStopped(int port) {
-        if (!ForwardUtils.isLogEnabled()) {
+        if (ForwardUtils.isDashboardEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
                 r.listenState = ListenState.STOPPED;
@@ -146,7 +146,7 @@ public final class ForwardingPortStats {
 
     /** 指定端口新增一个连接，并更新峰值 */
     public static void onConnectionOpen(int port) {
-        if (!ForwardUtils.isLogEnabled()) {
+        if (ForwardUtils.isDashboardEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
                 CONNECTIONS.open(r);
@@ -156,7 +156,7 @@ public final class ForwardingPortStats {
 
     /** 指定端口减少一个连接（不会减到负数） */
     public static void onConnectionClose(int port) {
-        if (!ForwardUtils.isLogEnabled()) {
+        if (ForwardUtils.isDashboardEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
                 CONNECTIONS.close(r);
@@ -166,7 +166,7 @@ public final class ForwardingPortStats {
 
     /** 指定端口记录一次连接异常 */
     public static void onConnectionError(int port) {
-        if (!ForwardUtils.isLogEnabled()) {
+        if (ForwardUtils.isDashboardEnabled()) {
             Row r = BY_PORT.get(port);
             if (r != null) {
                 r.errors.increment();
@@ -176,7 +176,7 @@ public final class ForwardingPortStats {
 
     /** 为指定端口增加上行字节统计 */
     public static void addBytesUp(int port, int len) {
-        if (len <= 0 || ForwardUtils.isLogEnabled()) {
+        if (len <= 0 || !ForwardUtils.isDashboardEnabled()) {
             return;
         }
         Row r = BY_PORT.get(port);
@@ -187,7 +187,7 @@ public final class ForwardingPortStats {
 
     /** 为指定端口增加下行字节统计 */
     public static void addBytesDown(int port, int len) {
-        if (len <= 0 || ForwardUtils.isLogEnabled()) {
+        if (len <= 0 || !ForwardUtils.isDashboardEnabled()) {
             return;
         }
         Row r = BY_PORT.get(port);

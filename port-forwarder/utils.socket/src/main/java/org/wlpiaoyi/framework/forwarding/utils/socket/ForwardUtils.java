@@ -12,7 +12,7 @@ import java.util.Map;
  * 转发框架的全局配置加载与常量工具类。
  * <p>
  * 负责加载 request 或 response 专用配置，提供全局常量、
- * 以及快捷访问配置字段的方法（如 response 地址、端口映射字典、日志开关等）。
+ * 以及快捷访问配置字段的方法（如 response 地址、端口映射字典、输出模式等）。
  * </p>
  */
 public class ForwardUtils {
@@ -31,6 +31,8 @@ public class ForwardUtils {
         }
     }
 
+    enum OutputMode { LOGS, DASHBOARD, SILENT }
+
     /** Socket 读写缓冲区的默认大小 */
     public static final int BUFF_CACHE_SIZE = 4096;         // 1024 字节
 
@@ -40,9 +42,10 @@ public class ForwardUtils {
     /** 加载后的全局配置 Map（只读） */
     @Getter
     private static Map CONFIG_MAP = null;
+    private static OutputMode outputMode = OutputMode.LOGS;
 
     /**
-     * 加载配置文件并应用日志级别。
+     * 加载配置文件并应用输出模式。
      * <p>
      * 加载配置并展开 request 的 {@code dict.include}，全部成功后才替换当前配置。
      * </p>
@@ -50,8 +53,23 @@ public class ForwardUtils {
      * @throws IOException 读取配置文件失败时抛出
      */
     public static void loadMap(ConfigSide side) throws IOException {
-        CONFIG_MAP = ForwardingConfigLoader.load(Path.of(side.path), side);
+        Map<?, ?> config = ForwardingConfigLoader.load(Path.of(side.path), side);
+        OutputMode mode = resolveOutputMode(config, side);
+        CONFIG_MAP = config;
+        outputMode = mode;
         ForwardingLogging.applyFromConfig();
+    }
+
+    static OutputMode resolveOutputMode(Map<?, ?> config, ConfigSide side) throws IOException {
+        if (!config.containsKey("outputMode")) return OutputMode.LOGS;
+
+        Object value = config.get("outputMode");
+        if ("logs".equals(value)) return OutputMode.LOGS;
+        if ("silent".equals(value)) return OutputMode.SILENT;
+        if ("dashboard".equals(value) && side == ConfigSide.REQUEST) return OutputMode.DASHBOARD;
+
+        String choices = side == ConfigSide.REQUEST ? "logs, dashboard or silent" : "logs or silent";
+        throw new IOException("Expected outputMode to be " + choices + " in " + side.path);
     }
 
     /**
@@ -133,20 +151,11 @@ public class ForwardUtils {
         return MapUtils.getMap(CONFIG_MAP, "dict");
     }
 
-    /**
-     * 判断日志是否启用。
-     * <p>
-     * {@code logEnabled} 缺省为 {@code true}；仅当配置为 {@code false} 时为静默模式
-     *（关闭日志并可配合 request 侧控制台表格监控）。
-     * </p>
-     *
-     * @return true 表示日志启用；false 表示静默模式
-     */
-    @SuppressWarnings("rawtypes")
     public static boolean isLogEnabled() {
-        if (CONFIG_MAP == null) {
-            return true;
-        }
-        return !Boolean.FALSE.equals(MapUtils.getBoolean(CONFIG_MAP, "logEnabled", Boolean.TRUE));
+        return outputMode == OutputMode.LOGS;
+    }
+
+    public static boolean isDashboardEnabled() {
+        return outputMode == OutputMode.DASHBOARD;
     }
 }

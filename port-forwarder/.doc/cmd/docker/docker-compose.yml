@@ -1,0 +1,45 @@
+# 仅启动后端 response（Hub），不启动 request。
+# 将本文件、response.jar、fw_config 和从 .env.example 复制的 .env 放在同一部署目录。
+# 在部署目录运行 docker compose up -d；用 docker compose logs -f response 查看日志。
+# 完整部署步骤见 ../response-docker-compose.md。
+services:
+  response:
+    # 使用 Java 21 运行时镜像；运行的是宿主机挂载的 JAR，无需构建自定义镜像。
+    image: eclipse-temurin:21-jre
+    # Java 从此目录查找 response.jar 和 fw_config/forwarding/response.json。
+    # response.json 中的相对证书路径也以此目录为基准。
+    working_dir: /app
+    command: ["java", "-jar", "response.jar"]
+
+    ports:
+      # 格式为「宿主机端口:容器端口」。右侧须与 response.json 的 port 一致。
+      # 容器中的 bindAddress 应设为 0.0.0.0；127.0.0.1 只监听容器内部回环地址。
+      # 默认发布到宿主机所有接口；仅供宿主机本地访问时可用 "127.0.0.1:8282:8282"。
+      # 若只改宿主机端口，例如 "18282:8282"，同步修改 request.json 的 host 端口。
+      - "8282:8282"
+
+    environment:
+      # 分别对应 response.json 的 tls.keyStorePasswordEnv 和 tls.trustStorePasswordEnv。
+      # Compose 从 .env 读取密码并传入容器。同名终端变量优先。
+      # ${变量:?提示} 会在变量未设置或为空时中止启动。
+      # 密钥库包含 response 的私钥和证书，信任库包含用于验证 request 的受信证书。
+      FW_RESPONSE_KEYSTORE_PASSWORD: "${FW_RESPONSE_KEYSTORE_PASSWORD:?Set FW_RESPONSE_KEYSTORE_PASSWORD}"
+      FW_RESPONSE_TRUSTSTORE_PASSWORD: "${FW_RESPONSE_TRUSTSTORE_PASSWORD:?Set FW_RESPONSE_TRUSTSTORE_PASSWORD}"
+
+    volumes:
+      # 左侧 source 相对于本 Compose 文件。把打包好的 response JAR 改名为 response.jar。
+      # 只读挂载；若文件不存在，Compose 报错，不会在该位置自动创建目录。
+      - type: bind
+        source: ./response.jar
+        target: /app/response.jar
+        read_only: true
+        bind:
+          create_host_path: false
+      # 只读挂载配置及证书目录。保持 forwarding/response.json 与其引用的证书路径一致。
+      # fw_config 必须事先存在；容器不会在宿主机上自动创建该目录。
+      - type: bind
+        source: ./fw_config
+        target: /app/fw_config
+        read_only: true
+        bind:
+          create_host_path: false

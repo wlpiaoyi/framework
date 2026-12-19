@@ -115,6 +115,19 @@ keytool -importcert -noprompt -alias request -file "$TlsDir/request.crt" `
 - 文件路径相对于进程工作目录。跨机器部署时，确认 Hub 的 `bindAddress` 不是仅本机可用的 `127.0.0.1`，实际对外 TCP 地址和端口也要与 `request.json` 的 `host` 对应。
 - 启动两端后，用本地转发端口验证请求和回包。若报证书名称不匹配，核对 `host` 与 Hub 证书的 SAN；若密钥库无法打开，核对工作目录、文件路径和对应的密码变量。
 
+### 用 PowerShell 脚本启动 response（Windows）
+
+把 [server.start.ps1](cmd/powershell/server.start.ps1)、`response.jar` 和 `fw_config` 放在同一目录，在 PowerShell 中执行 `.\server.start.ps1`。脚本使用下面示例中的两个 Demo 密码，适用于用相同密码生成的测试证书。
+
+容器部署见 [用 Docker Compose 启动 response](response-docker-compose.md)。
+
+### 用 PowerShell 脚本启动 request（Windows）
+
+把所需脚本、`request-1.0.2-JDK21.jar` 和 `fw_config` 放在同一目录。两个脚本都使用下面示例中的 request Demo 密码。
+
+- 日志模式：将 `request.json` 的 `outputMode` 设置为 `logs`，执行 [`.\client.start-log.ps1`](cmd/powershell/client.start-log.ps1)。
+- 监控面板：将 `request.json` 的 `outputMode` 设置为 `dashboard`，执行 [`.\client.start-display.ps1`](cmd/powershell/client.start-display.ps1)。
+
 ### 用 `java -jar` 启动（PowerShell）
 
 在**包含 `fw_config` 的目录**打开 PowerShell，把环境变量和 `java -jar` 放在同一条命令中。下面使用 Demo 密码，把 JAR 路径和密码换成实际值。

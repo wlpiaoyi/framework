@@ -19,7 +19,7 @@ import java.io.IOException;
  * 形成“本地端口 → 加密隧道 → response 模块 → 真实目标”的转发链路。
  * </p>
  * <p>
- * 静默模式（{@code logEnabled=false}）下，还会启动 {@link ForwardingConsoleDashboard}
+ * 面板模式（{@code outputMode=dashboard}）下，还会启动 {@link ForwardingConsoleDashboard}
  * 在控制台周期性刷新端口流量监控表格。
  * </p>
  */
@@ -32,8 +32,8 @@ public class Server implements AutoCloseable {
     public void run() throws IOException {
         var hub = ForwardUtils.getHubEndpoint();
         var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.REQUEST);
-        // 若处于静默模式，初始化端口统计并启动控制台监控面板
-        if (!ForwardUtils.isLogEnabled()) {
+        // 仅面板模式初始化端口统计并启动控制台监控面板
+        if (ForwardUtils.isDashboardEnabled()) {
             ForwardingPortStats.initFromDict();
             ForwardingConsoleDashboard.start();
         }

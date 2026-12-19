@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 静默模式（{@code logEnabled=false}）下，request 侧控制台的实时监控面板。
+ * 面板模式（{@code outputMode=dashboard}）下，request 侧控制台的实时监控面板。
  * <p>
  * 以 ASCII 表格形式每秒刷新各监听端口的状态、连接数、上下行速率、累计流量及异常数，不依赖 Logback 追加器。
  * 支持斑马纹、速率微型直方图、标题居中、数字右对齐、零值灰显、表头加粗等视觉优化。
@@ -84,12 +84,12 @@ public final class ForwardingConsoleDashboard {
     /**
      * 启动控制台监控面板。
      * <p>
-     * 若当前为日志模式（{@code logEnabled=true}）则直接返回。
+     * 非面板模式直接返回。
      * 以守护线程方式每秒调度 {@link #renderOnce()}。
      * </p>
      */
     public static synchronized void start() {
-        if (ForwardUtils.isLogEnabled()) {
+        if (!ForwardUtils.isDashboardEnabled()) {
             return;
         }
         ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -173,7 +173,7 @@ public final class ForwardingConsoleDashboard {
             } else {
                 sb.append("\033[2J\033[H");
             }
-            String title = "转发端口监控  (logEnabled=false)  hub=" + ForwardUtils.getResponseServerAddress();
+            String title = "转发端口监控  hub=" + ForwardUtils.getResponseServerAddress();
             sb.append(centerWithDecor(title)).append('\n');
             sb.append(centerWithDecor("运行时长 " + formatUptime())).append('\n');
 

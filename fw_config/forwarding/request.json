@@ -1,9 +1,21 @@
 {
   "host": "aig.portfoword.com:30010",
-  "host1": "127.0.0.1:8282",
-  "logEnabled": true,
+  "host2": "192.168.100.107:30010",
+  "outputMode": "logs",
+  "logEnabledDesc": [
+    "outputMode = logs：输出日志（默认）。",
+    "outputMode = dashboard：关闭日志，显示转发监控面板。",
+    "outputMode = silent：不输出日志，也不显示面板。"
+  ],
   "timeOut": 3600,
   "wireProtocol": "tls-v2",
+  "wireProtocolDesc": [
+    "wireProtocol = tls-v2（推荐）：必须启用 TLS 1.3 双向认证，整个转发帧由 TLS 保护，不使用旧 RSA 密钥。",
+    "wireProtocol = legacy-v1（省略 wireProtocol 时的默认值）：仅用于兼容旧部署，需配对的 request 公钥（publicKey）和 response 私钥（privateKey）。",
+    "legacy-v1 + tls.enabled = true（TLS 默认开启）：先用旧 RSA + AES 加密载荷，再通过双向 TLS 传输整个转发帧；两端仍需各自的 TLS 证书和信任库。",
+    "legacy-v1 + tls.enabled = false：走普通 TCP，只保留旧载荷加密；tls-v2 不支持关闭 TLS。",
+    "两端的 wireProtocol 和 tls.enabled 须一致；切换后重启两端，不会自动降级。"
+  ],
   "tls": {
     "enabled": true,
     "keyStore": "fw_config/forwarding/tls/request.p12",

@@ -5,9 +5,17 @@
 - **request** 读取 `fw_config/forwarding/request.json`：`host` 是要连接的 response 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标。旧协议使用 `publicKey` 指定帧加密的公钥文件。
 - **response** 读取 `fw_config/forwarding/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 Hub 的实际监听地址。
 
-两个文件都可独立设置 `logEnabled`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
+两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
 升级旧部署时，将原 `config.json` 里的 `host`、`dict` 迁到 request，并将原 `host` 的端口用作 response 的 `port`。其余通用参数按需分别保留。新版不再读取 `config.json`。不要迁移曾随仓库提供的 RSA 密钥；按下文切换到 `tls-v2`。
+
+## 输出模式
+
+- `"outputMode": "logs"`（默认）：按 Logback 配置输出日志，不显示监控面板。
+- `"outputMode": "dashboard"`（仅 request）：关闭日志输出，显示控制台转发监控面板。
+- `"outputMode": "silent"`：关闭日志输出，也不显示监控面板。
+
+未填写 `outputMode` 时默认使用 `logs`。旧字段 `logEnabled` 不再生效；原先设置为 `false` 的部署如需保持行为，请在 request 显式设置 `outputMode` 为 `dashboard`，在 response 设置为 `silent`。修改后重启对应进程。
 
 ## Hub 双向 TLS
 
