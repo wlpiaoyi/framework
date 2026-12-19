@@ -14,11 +14,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 按进程读取 UTF-8 JSON；仅 request 需要展开端口映射。
+ * 主文件从 {@code dict} 取路由，include 文件则直接在顶层写端口和可选的下一层 {@code include}。
+ * 展开过程中不修改进程当前配置；所有文件及路由验证通过后才返回合并结果。
+ */
 final class ForwardingConfigLoader {
     private static final String INCLUDE = "include";
 
     private final Map<String, Map<?, ?>> routes = new LinkedHashMap<>();
+    /** 保存各端口首次出现的来源，用于报告跨文件的重复定义。 */
     private final Map<String, Path> routeSources = new LinkedHashMap<>();
+    /** 当前递归栈用于检测循环；已完整展开的文件单独记录，多个分支引用同一文件时只展开一次。 */
     private final Set<Path> visiting = new LinkedHashSet<>();
     private final Set<Path> loaded = new HashSet<>();
 
@@ -54,6 +61,7 @@ final class ForwardingConfigLoader {
     private void merge(Path file, Map<?, ?> dict) throws IOException {
         visiting.add(file);
         try {
+            // 先收集本文件路由，再按数组顺序递归处理 include；重复端口报错，不靠顺序覆盖。
             for (var entry : dict.entrySet()) {
                 if (!INCLUDE.equals(entry.getKey())) {
                     addRoute(file, entry.getKey().toString(), entry.getValue());
@@ -77,6 +85,7 @@ final class ForwardingConfigLoader {
         }
         Path included;
         try {
+            // 路径相对于声明该条 include 的文件；真实路径让不同写法指向同一个文件时可正确识别。
             included = owner.getParent().resolve(name).toRealPath();
         } catch (IOException | InvalidPathException e) {
             throw new IOException("Cannot resolve include '" + name + "' in " + owner, e);
@@ -100,6 +109,7 @@ final class ForwardingConfigLoader {
         if (!(value instanceof Map<?, ?> route) || !(route.get("host") instanceof String host) || host.isBlank()) {
             throw new IOException("Expected a route object with a non-empty host for port " + port + " in " + file);
         }
+        // 将端口规范化为十进制字符串，避免例如 08080 和 8080 被当成两个监听端口。
         String normalized = Integer.toString(port);
         Path previous = routeSources.putIfAbsent(normalized, file);
         if (previous != null) {

@@ -16,7 +16,8 @@ import java.io.IOException;
  * <p>
  * 负责根据配置文件 {@code fw_config/forwarding/request.json} 中的 {@code dict} 映射，
  * 在本地启动多个监听端口。每个端口对应一个远端目标地址，
- * 形成“本地端口 → 加密隧道 → response 模块 → 真实目标”的转发链路。
+ * 形成“本地应用 → request 监听端口 → response（Hub）→ 真实目标”的转发链路。
+ * 配置启用 mTLS 时，它只保护 request 与 response 之间的隧道。
  * </p>
  * <p>
  * 面板模式（{@code outputMode=dashboard}）下，还会启动 {@link ForwardingConsoleDashboard}
@@ -30,6 +31,7 @@ public class Server implements AutoCloseable {
 
     /** 每个监听端口独立 accept，所有端口共享本进程的转发配额。 */
     public void run() throws IOException {
+        // 在绑定任何本地端口前校验共用的 Hub 地址与 TLS 凭据。
         var hub = ForwardUtils.getHubEndpoint();
         var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.REQUEST);
         // 仅面板模式初始化端口统计并启动控制台监控面板
@@ -54,6 +56,7 @@ public class Server implements AutoCloseable {
                         },
                         () -> ForwardingPortStats.markListenStopped(port));
             } catch (IOException e) {
+                // 单个端口绑定失败记为 STOPPED，其余端口仍继续启动。
                 ForwardingPortStats.markListenStopped(port);
                 log.error("[fw-req] listen failed port={}", port, e);
             }

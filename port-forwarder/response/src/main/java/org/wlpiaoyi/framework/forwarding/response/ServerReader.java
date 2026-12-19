@@ -14,7 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * response 侧用于读取 request 模块（Hub）数据的处理器。
+ * Hub（response）侧用于读取 request 隧道数据的处理器。
  * <p>
  * 每个来自 request 的新连接都会创建一个 {@code ServerReader} 实例。
  * 核心职责：
@@ -47,7 +47,7 @@ public class ServerReader implements IReader {
     }
 
     /**
-     * Hub 新连接建立时的回调。
+     * Hub 接收新的 request 连接时的回调；如果启用了 mTLS，此时握手及协议校验已经通过。
      *
      * @param clientId 连接唯一标识
      * @param host     对端地址
@@ -61,7 +61,7 @@ public class ServerReader implements IReader {
     }
 
     /**
-     * 收到 Hub 数据时的回调。
+     * 收到 request 隧道数据时的回调。
      * <p>
      * 循环调用私有 {@link #read} 处理所有完整帧，解决 TCP 粘包问题。
      * </p>
@@ -70,7 +70,7 @@ public class ServerReader implements IReader {
      * @param clientId 连接唯一标识
      * @param readBytes 读取到的字节数组
      * @param readLen   本次读取有效长度
-     * @return 正常返回 0，目标建连失败返回 -1 结束会话
+     * @return 当前输入处理完或还需更多数据时返回 0；目标建连失败返回 -1 结束会话
      */
     @Override
     public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
@@ -86,7 +86,7 @@ public class ServerReader implements IReader {
     /**
      * Hub 连接发生异常时的回调。
      * <p>
-     * 区分正常关闭与异常错误，并级联断开所有目标连接。
+     * 此回调区分正常关闭与异常错误并记录日志；目标连接由会话统一回收。
      * </p>
      *
      * @param clientId 连接唯一标识
@@ -102,9 +102,9 @@ public class ServerReader implements IReader {
     }
 
     /**
-     * Hub 连接正常关闭时的回调。
+     * 隧道读任务结束时的回调。
      * <p>
-     * 级联断开所有关联的真实目标连接，清理资源。
+     * 此回调只记日志；回调返回后，传输层关闭本会话的目标连接。
      * </p>
      *
      * @param clientId 连接唯一标识
@@ -114,6 +114,7 @@ public class ServerReader implements IReader {
         log.info("[fw-res] peer-close clientId={}", clientId);
     }
 
+    /** 同一会话内复用同一目标的连接；不同会话不共享 writer 或目标 socket。 */
     private IWriter getTargetWriter(int clientId, String host, int port, IWriter serverWriter) {
         String key = host + ":" + port;
         IWriter targetWriter = targetWriters.get(key);
@@ -144,8 +145,8 @@ public class ServerReader implements IReader {
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理起始偏移
-     * @param len      本次读取的有效字节数
-     * @return 下一帧起始偏移；若帧不完整返回 0，建连失败返回 -1
+     * @param len      本次读取的结束下标（不包含）
+     * @return 有剩余输入时返回下一帧下标；输入已消费或帧不完整返回 0；建连失败返回 -1
      */
     private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
         int cOff = -1;
@@ -164,7 +165,7 @@ public class ServerReader implements IReader {
                 return 0;
             }
 
-            // 帧完整，解析 RequestMessage
+            // 解析器只能读取当前帧的有效范围，不读取缓冲区中残留的上一帧数据。
             int frameLength = this.bufferCaches.getFrameLength();
             RequestMessage message = new RequestMessage(this.messageId);
             message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
@@ -174,7 +175,7 @@ public class ServerReader implements IReader {
             log.debug("[fw-res] request-parsed clientId={} wireMsgId={} protocol={} frameLen={} payloadLen={}",
                     clientId, message.getId(), wireProtocol, frameLength, payload == null ? 0 : payload.length);
 
-            // 获取或创建到真实目标的连接
+            // 即使没有载荷也要建立目标连接：空首帧允许由目标先发送业务数据。
             IWriter targetWriter = this.getTargetWriter(clientId, message.getHost(), message.getPort(), writer);
             if (targetWriter == null) return -1;
 
@@ -185,7 +186,7 @@ public class ServerReader implements IReader {
             }
             return cOff;
         } finally {
-            // 处理完一帧后重置缓冲区
+            // 只在收齐一帧后重置；半帧保留到下一次 TCP/TLS 读取。
             if (cOff != -1) this.bufferCaches.reset();
         }
     }

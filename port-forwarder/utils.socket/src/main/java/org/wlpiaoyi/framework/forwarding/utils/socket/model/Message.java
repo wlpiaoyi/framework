@@ -17,12 +17,11 @@ import java.util.Random;
  * | 字段 | 长度 | 说明                |
  * |------|------|---------------------|
  * | len  | 4 B  | 消息总长度（大端序）|
- * | id   | 4 B  | 消息唯一标识        |
- * | key  | 1 B  | 校验键（id % seed） |
+ * | id   | 4 B  | 读任务内的消息序号  |
+ * | key  | 1 B  | 兼容用格式校验值    |
  * | type | 1 B  | 消息类型            |
  * </pre>
  * 子类 {@link RequestMessage}（type=2）和 {@link ResponseMessage}（type=1）在此基础上扩展消息体。
- * </p>
  */
 @EqualsAndHashCode
 class Message implements Serializable {
@@ -35,11 +34,11 @@ class Message implements Serializable {
     /** 用于生成 key 的种子数组 */
     private static final byte[] SEEDS = new byte[]{0x22, 0x55, 0x33, 0x66};
 
-    /** 消息总长度（字节数），由 toBytes 方法自动设置，仅用于读取时校验 */
+    /** 完整帧总长度（含固定头），编码时计算，解码时从已验证的帧范围获得。 */
     @Getter
     protected int len;
 
-    /** 消息唯一标识符 */
+    /** 用于追踪单条链路上的消息，不用于全局标识或回包路由。 */
     @Getter
     protected int id;
 
@@ -57,7 +56,8 @@ class Message implements Serializable {
     }
 
     /**
-     * 检查 key 是否正确（即 key 等于 id 对任一种子取模的结果）。
+     * 检查兼容字段是否符合旧版格式。该检查不认证对端或报文完整性，
+     * 调用者不能用它替代传输层认证。
      *
      * @return key 不匹配任何种子时返回 true
      */
@@ -89,6 +89,7 @@ class Message implements Serializable {
         return 4;
     }
 
+    /** 按无符号大端数值读取长度，在范围校验前保留为 long，避免提前转换截断。 */
     static long readFrameLength(byte[] bytes, int offset) {
         return ((long) (bytes[offset] & 0xFF) << 24)
                 | ((long) (bytes[offset + 1] & 0xFF) << 16)
@@ -121,16 +122,13 @@ class Message implements Serializable {
     }
 
     /**
-     * 将当前消息对象序列化为字节数组。
-     * <p>
-     * 此方法会自动计算消息总长度并填充 len 字段，然后按固定格式写入所有字段。
-     * 如果提供的字节数组容量不足，会抛出 ArrayIndexOutOfBoundsException。
-     * </p>
+     * 计算完整帧总长度并写入固定头，调用该方法的子类随后写入消息体。
+     * 调用方负责提供足够大的缓冲区；不足时会抛出 {@link ArrayIndexOutOfBoundsException}。
      *
      * @param bytes   目标字节数组（需保证长度足够）
      * @param offset  起始写入偏移量（若为负数则视为 0）
      * @param bodyLen 消息体长度（不含固定头）
-     * @return 实际写入的字节数（即消息总长度）
+     * @return 固定头的写入长度，不包括子类随后写入的消息体
      */
     public int toBytes(byte[] bytes, int offset, int bodyLen) {
         if (offset < 0) offset = 0;
@@ -141,14 +139,14 @@ class Message implements Serializable {
                 + 1        // key
                 + 1        // type
                 + bodyLen;
-        this.len = (short) totalLen;  // 如果 totalLen > 65535，会溢出，但实际场景通常不会
+        this.len = (short) totalLen;  // 旧实现以有符号 short 转换；当前传输层 16 KiB 上限低于 Short.MAX_VALUE。
 
         // 写入各字段
         offset += writeLen(bytes, offset);      // len (4)
         offset += writeId(bytes, offset);       // id (4)
         bytes[offset++] = this.key;             // key (1)
         bytes[offset++] = this.type;            // type (1)
-        return offset - start;  // 返回总写入字节数
+        return offset - start;
     }
 
     /** 兼容直接传入字节数组的调用方；按长度字段限定第一个帧。 */
@@ -181,6 +179,7 @@ class Message implements Serializable {
         return headerLength();
     }
 
+    /** 用减法比较剩余空间，避免将未验证的偏移与长度相加。end 为本帧结束下标（不包含）。 */
     static void requireField(int offset, int length, int end, String field) {
         if (offset < 0 || offset > end || length < 0 || length > end - offset) {
             throw new IllegalArgumentException("Forwarding " + field + " exceeds the frame boundary");
@@ -191,6 +190,7 @@ class Message implements Serializable {
         return ((bytes[offset] & 0xFF) << 8) | (bytes[offset + 1] & 0xFF);
     }
 
+    /** 载荷必须恰好占用帧尾剩余字节；复制有效范围，以便调用者可以复用接收缓冲区。 */
     static byte[] readPayload(byte[] bytes, int offset, int end) {
         requireField(offset, Short.BYTES, end, "payload length");
         int length = readUnsignedShort(bytes, offset);

@@ -12,11 +12,11 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * 面板模式（{@code outputMode=dashboard}）下，request 侧控制台的实时监控面板。
  * <p>
- * 以 ASCII 表格形式每秒刷新各监听端口的状态、连接数、上下行速率、累计流量及异常数，不依赖 Logback 追加器。
+ * 以 Unicode 字符表格形式每秒刷新各监听端口的状态、连接数、上下行速率、累计流量及异常数，不依赖 Logback 追加器。
  * 支持斑马纹、速率微型直方图、标题居中、数字右对齐、零值灰显、表头加粗等视觉优化。
  * </p>
  * <p>
- * 列宽按「终端显示宽度」计算（CJK 等宽字符计为 2），避免 Windows 控制台中英混排错位。
+ * 列宽估算终端显示宽度（例如 CJK 宽字符计为 2、ANSI 颜色序列不计宽），不按字符串长度对齐。
  * 默认使用 {@code ESC[2J ESC[H} 清屏重绘；若终端支持 VT（如 Windows Terminal），可加上 JVM 参数
  * {@code -Dforwarding.console.vt=true} 进入备用屏幕缓冲区，避免污染主屏历史。
  * </p>
@@ -43,7 +43,7 @@ public final class ForwardingConsoleDashboard {
     /** 防止 renderOnce 重入 */
     private static final AtomicBoolean RENDERING = new AtomicBoolean(false);
 
-    /** 面板启动时间戳 */
+    /** 类初始化时的时间戳，用作面板运行时长的基线。 */
     private static final long START_TIME = System.currentTimeMillis();
 
     /** 上次异常日志时间（纳秒），用于退避打印 */
@@ -158,7 +158,7 @@ public final class ForwardingConsoleDashboard {
         }
     }
 
-    /** 单次渲染：计算速率 → 取快照 → 绘制表格 → 输出到控制台 */
+    /** 单次渲染：采样速率、收集行、拼接成完整画面，再一次写入控制台。 */
     private static void renderOnce() {
         if (!RENDERING.compareAndSet(false, true)) {
             return; // 上次渲染尚未结束，跳过本次防止堆叠
@@ -334,6 +334,7 @@ public final class ForwardingConsoleDashboard {
 
     static void appendSummaryRow(StringBuilder sb, List<ForwardingPortStats.Row> rows,
                                  ForwardingPortStats.ConnectionTotals connections) {
+        // 流量和错误可累加；进程峰值是同一时刻的最大连接总数，不能相加各端口峰值。
         long totalUp = 0;
         long totalDown = 0;
         long totalErr = 0;

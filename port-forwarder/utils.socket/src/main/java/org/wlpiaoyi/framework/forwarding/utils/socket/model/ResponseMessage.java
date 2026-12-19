@@ -14,18 +14,18 @@ import java.io.Serializable;
  * <pre>
  * | 字段    | 长度 | 说明                  |
  * |---------|------|-----------------------|
- * | dataLen | 2 B  | 加密数据长度          |
- * | data    | N B  | RSA+AES 加密后的数据  |
+ * | dataLen | 2 B  | 载荷字节数（无符号大端） |
+ * | data    | N B  | 帧载荷                |
  * </pre>
- * 回传时无需再次携带目标地址，因为 request 侧通过 clientId 即可识别所属连接。
- * </p>
+ * 回传不携带目标地址：request 侧的回读任务在创建时已关联本地连接的 writer，
+ * 不靠帧内的消息序号查找连接。tls-v2 和 legacy-v1 共用布局，载荷由调用方按协议处理。
  */
 public class ResponseMessage extends Message implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
 
-    /** 加密后的业务数据 */
+    /** 载荷字节；编码时需要非 null，解析到零长度载荷时返回 null。 */
     @Getter
     @Setter
     private byte[] data;
@@ -39,7 +39,8 @@ public class ResponseMessage extends Message implements Serializable {
     /**
      * 将当前消息对象序列化为字节数组。
      * <p>
-     * 完整格式：{@code [Message头(10B)] + [dataLen(2B) + data]}
+     * 完整格式：{@code [Message头(10B)] + [dataLen(2B) + data]}。
+     * 与无载荷的请求帧不同，响应帧始终含 {@code dataLen}。
      * </p>
      *
      * @param bytes  目标字节数组（需保证长度足够）

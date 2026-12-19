@@ -6,8 +6,12 @@ import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import java.util.Objects;
 
 /**
- * 缓存一个 TCP 消息帧。帧完成后只允许访问前 {@link #getFrameLength()} 字节，
- * 处理完毕后调用 {@link #reset()}，再使用同一输入中剩余的字节。
+ * 为一条读取链路组装一帧。TCP 和 TLS 的单次读取都不保证与应用帧边界对齐：
+ * 一帧可能跨多次读取，一次读取也可能包含多个帧。
+ * <p>
+ * 缓冲区先收齐并校验 4 字节的总长度，再按声明范围收齐剩余内容。
+ * 帧完成后只有 {@link #getFrameLength()} 范围内的字节有效。调用方解析完一帧后
+ * 必须调用 {@link #reset()}，再继续消费同一次读取中剩余的字节。
  */
 public class BufferCaches {
 
@@ -19,9 +23,13 @@ public class BufferCaches {
     private int declaredLength;
 
     /**
-     * 只消费输入数组的 {@code [off, len)} 中属于当前帧的字节。
+     * 只消费输入数组的 {@code [off, len)} 中属于当前帧的字节，未完成的数据保留至下一次调用。
      *
-     * @return 未完成返回 -1；完成且输入用完返回 0；否则返回下一帧起始下标
+     * @param bytes 本次读取使用的输入数组
+     * @param off 起始下标（包含）
+     * @param len 结束下标（不包含），不是从 {@code off} 起算的字节数
+     * @return 未完成返回 -1；完成且输入用完返回 0；完成且仍有输入则返回下一帧起始下标
+     * @throws IllegalArgumentException 帧长度小于公共头或超过帧缓冲区容量时抛出
      */
     public synchronized int loadIfNeed(byte[] bytes, int off, int len) {
         Objects.checkFromToIndex(off, len, bytes.length);
@@ -57,6 +65,7 @@ public class BufferCaches {
         return buffered == declaredLength ? declaredLength : 0;
     }
 
+    /** 仅清除组帧状态，不清零数组；后续解析不能把数组容量当作有效长度。 */
     public synchronized void reset() {
         buffered = 0;
         declaredLength = 0;

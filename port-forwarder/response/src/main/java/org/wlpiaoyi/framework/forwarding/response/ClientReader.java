@@ -26,7 +26,7 @@ import java.util.Arrays;
 @Slf4j
 public class ClientReader implements IReader {
 
-    /** 用于将响应帧写回 request 侧 */
+    /** 隧道回程 writer；同一会话下的多个目标读任务可能共享它。 */
     private final IWriter serverWriter;
     private final ForwardingWireProtocol wireProtocol;
 
@@ -59,7 +59,7 @@ public class ClientReader implements IReader {
      * 收到目标服务器响应数据时的回调。
      * <p>
      * 按协议封装为 {@link ResponseMessage}，通过 {@link #serverWriter} 写回 request。
-     * 同一客户端的消息由同一个读任务按顺序处理。
+     * 同一目标连接由一个读任务按顺序处理；多个目标共享隧道时，由 writer 保证每帧连续写入。
      * </p>
      *
      * @param writer   目标侧 writer（当前未使用）
@@ -74,12 +74,13 @@ public class ClientReader implements IReader {
         if (this.messageId < 0) this.messageId = 1;
 
         ResponseMessage message = new ResponseMessage(this.messageId);
+        // 读任务会复用 readBytes，只复制本次读取到的字节作为帧载荷。
         byte[] data = Arrays.copyOf(readBytes, readLen);
         message.setData(wireProtocol == ForwardingWireProtocol.TLS_V2
                 ? data : SecurityUtils.getSecurity().encrypt(data, 0, data.length));
         if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
-        // 序列化并写回 Hub
+        // 在 Hub 上序列化，并经同一条隧道写回 request。
         message.toBytes(this.bufferCaches, 0);
         this.serverWriter.write(clientId, this.bufferCaches, message.getLen());
 
@@ -104,7 +105,7 @@ public class ClientReader implements IReader {
     }
 
     /**
-     * 目标连接正常结束时的回调。
+     * 目标读任务结束时的回调。
      * <p>
      * 回调结束后，传输层关闭与 request 的 Hub 连接，通知 request 侧结束转发。
      * </p>

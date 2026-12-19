@@ -18,14 +18,14 @@ import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
  *   <li>处理 TCP 粘包/拆包：使用 {@link BufferCaches} 累积字节，直到凑齐完整一帧。</li>
  *   <li>解析 {@link ResponseMessage}，仅按 legacy-v1 解密载荷。</li>
  *   <li>通过 {@link #serverWriter} 将业务字节回写给本地客户端。</li>
- *   <li>Hub 连接结束时，级联关闭浏览器侧连接，保证生命周期对齐。</li>
+ *   <li>Hub 读任务结束时，由传输层关闭整个会话，本类不直接关闭本地 socket。</li>
  * </ul>
  * </p>
  */
 @Slf4j
 public class ClientReader implements IReader {
 
-    /** 用于将解密后的数据回写给本地浏览器/客户端 */
+    /** 创建回读任务时就绑定的本地 writer，回包不依赖帧内 ID 查找连接。 */
     private final IWriter serverWriter;
     private final ForwardingWireProtocol wireProtocol;
 
@@ -96,10 +96,9 @@ public class ClientReader implements IReader {
     }
 
     /**
-     * Hub 连接正常结束时的回调。
+     * Hub 读任务结束时的回调（含正常关闭与读失败）。
      * <p>
-     * 通常因 response 侧目标服务器关闭连接，此时需要级联关闭浏览器侧的 TCP 连接，
-     * 使本地应用能感知到连接结束。
+     * 此回调只记日志；回调返回后，传输层负责关闭本地应用连接。
      * </p>
      *
      * @param clientId 连接唯一标识
@@ -126,8 +125,8 @@ public class ClientReader implements IReader {
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理的起始偏移量
-     * @param len      本次读取的有效字节数
-     * @return 下一帧的起始偏移量；若当前帧不完整返回 0；处理完毕后由外层循环判断是否还有剩余数据
+     * @param len      本次读取的结束下标（不包含）
+     * @return 有剩余输入时返回下一帧下标，否则返回 0；未完整的帧保留到下次读取
      */
     private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
         int cOff = -1;
@@ -147,7 +146,7 @@ public class ClientReader implements IReader {
                 return 0;
             }
 
-            // 帧已完整，解析 ResponseMessage
+            // 只把完整帧的有效长度传给解析器，不能传入整个复用缓冲区的长度。
             int frameLength = this.bufferCaches.getFrameLength();
             ResponseMessage message = new ResponseMessage(this.messageId);
             message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);

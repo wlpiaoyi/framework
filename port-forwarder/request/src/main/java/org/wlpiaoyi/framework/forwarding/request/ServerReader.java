@@ -19,10 +19,10 @@ import java.util.Optional;
 /**
  * request 侧的入站连接读取处理器。
  * <p>
- * 每个新建立的浏览器/客户端连接都会创建一个 {@code ServerReader} 实例。
+ * 每个本地应用 TCP 连接创建一个 {@code ServerReader} 实例，并独占一条到 Hub 的出站隧道。
  * 其核心职责：
  * <ul>
- *   <li><b>接收本地明文流量</b>：{@link #read} 被触发时，将原始字节封装为 {@link RequestMessage}。</li>
+ *   <li><b>接收本地应用流量</b>：把本次读取的原始字节封装为 {@link RequestMessage}，不解析业务协议。</li>
  *   <li><b>转发</b>：tls-v2 由 TLS 保护整帧，legacy-v1 使用原有载荷加密。</li>
  *   <li>两端 socket 由 {@link ForwardingTransport.Session} 统一关闭。</li>
  * </ul>
@@ -60,7 +60,7 @@ public class ServerReader implements IReader {
     /**
      * 新连接建立时的回调。
      *
-     * @param clientId 连接唯一标识（由监听线程分配）
+     * @param clientId 监听线程分配的会话追踪 ID（只在当前端口内有意义）
      * @param host     对端地址
      * @param port     对端端口
      * @return 固定返回 1，表示继续读取
@@ -78,7 +78,7 @@ public class ServerReader implements IReader {
      * 执行流程：
      * <ol>
      *   <li>创建 {@link RequestMessage}，填入目标 host/port（从配置 {@code dict} 中获取）。</li>
-     *   <li>按协议设置载荷；长度为 0 时保留空首帧。</li>
+     *   <li>按协议设置载荷；传输层给出的零长度回调触发空首帧，通知 Hub 建立目标连接。</li>
      *   <li>获取或创建到 response 模块的连接。</li>
      *   <li>将 message 序列化为字节，通过 Hub writer 发送。</li>
      * </ol>
@@ -99,7 +99,7 @@ public class ServerReader implements IReader {
                     serverPort, clientId, this.messageId, len);
         }
 
-        // 构造 RequestMessage，设置目标地址
+        // 由本地监听端口决定该会话的目标；目标地址和 Hub 地址不是同一个配置字段。
         RequestMessage message = new RequestMessage(this.messageId);
         {
             String[] addrs = ForwardUtils.getRequestServerAddress(this.serverPort).split(":");
@@ -109,6 +109,7 @@ public class ServerReader implements IReader {
 
         if (len > 0) {
             ForwardingPortStats.addBytesUp(serverPort, len);
+            // bytes 是传输层复用的读缓冲区，只取本次读取到的字节。
             message.setData(wireProtocol == ForwardingWireProtocol.TLS_V2
                     ? Arrays.copyOf(bytes, len)
                     : SecurityUtils.getSecurity().encrypt(bytes, 0, len));
@@ -118,6 +119,7 @@ public class ServerReader implements IReader {
         int respPort = hub.getPort();
 
         if (hubWriter == null) {
+            // 同一次建连注册独立的回读任务，接收 Hub 回帧并写回原来的本地客户端。
             try {
                 var reader = new ClientReader(writer, serverPort, wireProtocol);
                 hubWriter = tls.isPresent()

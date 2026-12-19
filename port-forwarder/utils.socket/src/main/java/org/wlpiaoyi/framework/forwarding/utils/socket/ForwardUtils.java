@@ -11,8 +11,8 @@ import java.util.Map;
 /**
  * 转发框架的全局配置加载与常量工具类。
  * <p>
- * 负责加载 request 或 response 专用配置，提供全局常量、
- * 以及快捷访问配置字段的方法（如 response 地址、端口映射字典、输出模式等）。
+ * request 和 response 各自运行在独立 JVM，启动时先读取对应配置，再创建传输层和监听器。
+ * 这里提供进程级配置和帧大小常量，不负责热加载。相对配置路径以进程工作目录为基准。
  * </p>
  */
 public class ForwardUtils {
@@ -33,13 +33,13 @@ public class ForwardUtils {
 
     enum OutputMode { LOGS, DASHBOARD, SILENT }
 
-    /** Socket 读写缓冲区的默认大小 */
-    public static final int BUFF_CACHE_SIZE = 4096;         // 1024 字节
+    /** 每个读任务复用的应用层输入缓冲区大小（4 KiB），不是系统 socket 缓冲区设置。 */
+    public static final int BUFF_CACHE_SIZE = 4096;
 
-    /** 单帧消息最大字节数（用于序列化缓冲与粘包缓冲区上限） */
-    public static final int MAX_CACHE_SIZE = BUFF_CACHE_SIZE * 4;      // 2048 字节
+    /** 转发链路的完整帧上限（16 KiB），包含帧头；用于序列化缓冲区及组帧长度校验。 */
+    public static final int MAX_CACHE_SIZE = BUFF_CACHE_SIZE * 4;
 
-    /** 加载后的全局配置 Map（只读） */
+    /** 加载后的进程配置；顶层键不可改，调用者应将其中的值也视为只读。 */
     @Getter
     private static Map CONFIG_MAP = null;
     private static OutputMode outputMode = OutputMode.LOGS;
@@ -47,10 +47,11 @@ public class ForwardUtils {
     /**
      * 加载配置文件并应用输出模式。
      * <p>
-     * 加载配置并展开 request 的 {@code dict.include}，全部成功后才替换当前配置。
+     * 加载配置、展开 request 的 {@code dict.include} 并校验输出模式，成功后才替换当前配置。
+     * 地址、TLS 凭据等运行参数由各模块在启动监听前校验。
      * </p>
      *
-     * @throws IOException 读取配置文件失败时抛出
+     * @throws IOException 配置文件、include 或输出模式无效时抛出
      */
     public static void loadMap(ConfigSide side) throws IOException {
         Map<?, ?> config = ForwardingConfigLoader.load(Path.of(side.path), side);
@@ -60,6 +61,7 @@ public class ForwardUtils {
         ForwardingLogging.applyFromConfig();
     }
 
+    /** 未配置时保持日志输出；显式值必须合法，监控面板只在 request 端可用。 */
     static OutputMode resolveOutputMode(Map<?, ?> config, ConfigSide side) throws IOException {
         if (!config.containsKey("outputMode")) return OutputMode.LOGS;
 
@@ -75,7 +77,7 @@ public class ForwardUtils {
     /**
      * 获取 request 连接 response 模块（Hub）时使用的地址。
      * <p>
-     * 对应配置中的 {@code host} 字段，格式通常为 {@code ip:port}。
+     * 对应 request 配置中的 {@code host} 字段，支持 {@code host:port} 和 {@code [IPv6]:port}。
      * </p>
      *
      * @return response 地址字符串
@@ -84,7 +86,7 @@ public class ForwardUtils {
         return MapUtils.getString(CONFIG_MAP, "host");
     }
 
-    /** Keeps the configured hostname intact for TLS endpoint identification. */
+    /** 保留配置中的原始主机名，等到 TCP 建连时再解析，以便 TLS 按该名称校验证书。 */
     public static InetSocketAddress getHubEndpoint() throws IOException {
         String address = getResponseServerAddress();
         if (address != null) {
@@ -107,6 +109,7 @@ public class ForwardUtils {
         throw new IOException("Expected host:port or [IPv6]:port in " + ConfigSide.REQUEST.path);
     }
 
+    /** response 必须显式选择监听地址；这里解析本地绑定地址，不读取 request 的 Hub 地址。 */
     public static InetSocketAddress getResponseBindEndpoint() throws IOException {
         if (!(CONFIG_MAP.get("bindAddress") instanceof String host) || host.isBlank()) {
             throw new IOException("Expected an explicit bindAddress in " + ConfigSide.RESPONSE.path);

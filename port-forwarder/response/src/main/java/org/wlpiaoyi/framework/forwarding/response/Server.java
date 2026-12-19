@@ -14,10 +14,8 @@ import java.util.function.Function;
 /**
  * response 模块的核心服务端启动器。
  * <p>
- * 负责监听单一端口，按配置的协议在 request 模块与真实目标服务器间转发数据。
- * </p>
- * <p>
- * 每个新连接会分配一个 {@link ServerReader} 实例处理读取逻辑。
+ * 负责监听单一隧道端口。启用 TLS 时，传输层先完成 request 的 mTLS 认证和协议校验，
+ * 然后才分配 {@link ServerReader} 解析帧，并按帧内目标地址发起出站 TCP 连接。
  * </p>
  */
 @Slf4j
@@ -28,6 +26,7 @@ public class Server implements AutoCloseable {
     /**
      * 启动监听，阻塞运行直到服务停止。
      *
+     * @throws IOException 监听配置、TLS 凭据或端口绑定失败时抛出
      * @throws InterruptedException 若主线程被中断
      */
     public void run() throws IOException, InterruptedException {
@@ -41,6 +40,7 @@ public class Server implements AutoCloseable {
         Runnable onBound = () -> log.info("[fw-res] {} listening address={}", mode, address);
         Runnable onStopped = () -> log.info("[fw-res] listener stopped address={}", address);
         Function<ForwardingTransport.Session, IReader> readerFactory = session -> new ServerReader(session, wireProtocol);
+        // 监听模式在启动时确定，同一端口不会在 TLS 与普通 TCP 间自动切换。
         var listener = tls.isPresent()
                 ? transport.listenTls(address, timeOut, tls.get(), readerFactory, onBound, onStopped)
                 : transport.listen(address, timeOut, readerFactory, onBound, onStopped);

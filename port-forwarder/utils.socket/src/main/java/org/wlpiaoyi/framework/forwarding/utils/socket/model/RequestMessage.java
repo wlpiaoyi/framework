@@ -14,13 +14,14 @@ import java.nio.charset.StandardCharsets;
  * <pre>
  * | 字段    | 长度 | 说明                  |
  * |---------|------|-----------------------|
- * | hostLen | 2 B  | 目标主机字符串长度    |
+ * | hostLen | 2 B  | 目标主机的 UTF-8 字节数 |
  * | host    | N B  | 目标主机（UTF-8）     |
  * | port    | 4 B  | 目标端口（大端序）    |
- * | dataLen | 2 B  | 加密数据长度          |
- * | data    | N B  | RSA+AES 加密后的数据  |
+ * | dataLen | 2 B  | 可选的载荷字节数      |
+ * | data    | N B  | 可选的帧载荷          |
  * </pre>
- * </p>
+ * 两个长度字段都是无符号大端数值。消息类不决定载荷编码；
+ * tls-v2 由外层 TLS 保护整帧，legacy-v1 的调用方负责旧版载荷处理。
  */
 public class RequestMessage extends Message implements java.io.Serializable {
 
@@ -37,7 +38,7 @@ public class RequestMessage extends Message implements java.io.Serializable {
     @Setter
     private int port;
 
-    /** 加密后的业务数据 */
+    /** 帧载荷；无业务数据时可以省略。 */
     @Getter
     @Setter
     private byte[] data;
@@ -76,7 +77,8 @@ public class RequestMessage extends Message implements java.io.Serializable {
      * 将当前消息对象序列化为字节数组。
      * <p>
      * 完整格式：{@code [Message头(10B)] + [hostLen(2B) + host] + [port(4B)] + [dataLen(2B) + data]}
-     * 无数据的握手帧省略最后的 {@code dataLen} 和 {@code data}。
+     * 无数据的应用首帧省略最后的 {@code dataLen} 和 {@code data}，但保留目标地址用于建连。
+     * 这与 TLS 握手无关。
      * </p>
      *
      * @param bytes  目标字节数组（需保证长度足够）
@@ -135,6 +137,7 @@ public class RequestMessage extends Message implements java.io.Serializable {
         off += hostLen;
         off += readPort(bytes, off);
 
+        // 端口字段后没有剩余字节是合法的无载荷帧；如有剩余字节则检查载荷长度。
         this.data = off == end ? null : readPayload(bytes, off, end);
         return frameLength;
     }

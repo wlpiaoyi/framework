@@ -14,14 +14,15 @@ import java.util.concurrent.atomic.LongAdder;
  * request 侧各转发监听端口的连接数与流量统计（用于控制台监控面板）。
  * <p>
  * 仅在 {@code outputMode=dashboard} 时生效，为 {@link ForwardingConsoleDashboard} 提供数据源。
- * 使用 {@link ConcurrentHashMap} + {@link AtomicInteger} + {@link LongAdder} 保证高并发线程安全。
+ * 连接事件同步更新端口和全局计数，字节数分别并发累加。
+ * 面板的数据只用于观察，不参与会话准入；采样期间各端口仍可继续更新。
  * </p>
  */
 public final class ForwardingPortStats {
 
     /** 监听端口状态枚举 */
     public enum ListenState {
-        /** 尚未绑定或线程未跑到 bind */
+        /** 已配置端口，但尚未收到监听成功或失败的通知 */
         PENDING,
         /** 已成功 bind 并处于 accept 循环 */
         RUNNING,
@@ -37,9 +38,9 @@ public final class ForwardingPortStats {
         public final AtomicInteger connections = new AtomicInteger();
         /** 历史峰值连接数 */
         public volatile int peakConnections;
-        /** 累计上行字节（request → response） */
+        /** 累计上行业务字节（本地应用 → Hub，不含帧头和 TLS 开销） */
         public final LongAdder bytesUp = new LongAdder();
-        /** 累计下行字节（response → request） */
+        /** 累计下行业务字节（Hub → 本地应用，不含帧头和 TLS 开销） */
         public final LongAdder bytesDown = new LongAdder();
         /** 累计连接异常次数 */
         public final LongAdder errors = new LongAdder();
@@ -196,7 +197,7 @@ public final class ForwardingPortStats {
         }
     }
 
-    /** 按端口排序的快照，供表格渲染 */
+    /** 按端口排序的行列表快照；行对象仍在更新，不代表所有字段取自同一时刻。 */
     public static List<Row> snapshotRowsSorted() {
         List<Row> list = new ArrayList<>(BY_PORT.values());
         list.sort(Comparator.comparingInt(r -> r.port));
@@ -206,7 +207,8 @@ public final class ForwardingPortStats {
     /**
      * 计算各端口上下行速率（字节/秒）。
      * <p>
-     * 由 {@link ForwardingConsoleDashboard} 每秒调用一次，基于前后两次快照的差值计算。
+     * 由 {@link ForwardingConsoleDashboard} 约每秒调用一次。按两次采样间的实际单调时钟间隔
+     * 计算字节/秒，避免渲染延迟或系统时间调整扭曲速率；首次采样只建立基线。
      * </p>
      */
     static void tickRates() {
