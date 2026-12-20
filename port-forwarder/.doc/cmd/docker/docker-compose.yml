@@ -4,21 +4,26 @@
 # 完整部署步骤见 ../response-docker-compose.md。
 services:
   response:
+    # docker-compose ps 中 NAME 列显示的容器名，不是镜像名。改名后重新执行 docker-compose up -d。
+    container_name: port-forwarder-response
     # 使用 Java 21 运行时镜像；运行的是宿主机挂载的 JAR，无需构建自定义镜像。
     image: eclipse-temurin:21-jre
     # Java 从此目录查找 response.jar 和 fw_config/forwarding/response.json。
     # response.json 中的相对证书路径也以此目录为基准。
     working_dir: /app
-    command: ["java", "-jar", "response.jar"]
+    # JVM 显式使用东八区，保证 Java 日志时间与容器时区一致。
+    command: ["java", "-Duser.timezone=Asia/Shanghai", "-jar", "response.jar"]
 
     ports:
       # 格式为「宿主机端口:容器端口」。右侧须与 response.json 的 port 一致。
       # 容器中的 bindAddress 应设为 0.0.0.0；127.0.0.1 只监听容器内部回环地址。
       # 默认发布到宿主机所有接口；仅供宿主机本地访问时可用 "127.0.0.1:8282:8282"。
       # 若只改宿主机端口，例如 "18282:8282"，同步修改 request.json 的 host 端口。
-      - "8282:8282"
+      - "30010:30010"
 
     environment:
+      # 容器内命令也使用中国标准时间（UTC+08:00）。
+      TZ: Asia/Shanghai
       # 分别对应 response.json 的 tls.keyStorePasswordEnv 和 tls.trustStorePasswordEnv。
       # Compose 从 .env 读取密码并传入容器。同名终端变量优先。
       # ${变量:?提示} 会在变量未设置或为空时中止启动。

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 import static org.junit.Assert.*;
 
@@ -29,7 +29,7 @@ public class ForwardingTransportTest {
         try (var target = new ForwardingTransport(limit, 1);
              var response = new ForwardingTransport(limit, limit);
              var request = new ForwardingTransport(limit, limit)) {
-            int targetPort = listen(target, session -> new Reader()).port();
+            int targetPort = listen(target, (session, writer) -> new Reader(writer)).port();
             int hubPort = listen(response, proxyTo(targetPort)).port();
             int requestPort = listen(request, proxyTo(hubPort)).port();
 
@@ -55,8 +55,8 @@ public class ForwardingTransportTest {
     @Test
     public void admissionLimitIsSharedAcrossListenersAndReleasesCapacity() throws Exception {
         try (var transport = new ForwardingTransport(1, 1)) {
-            int port1 = listen(transport, session -> new Reader()).port();
-            int port2 = listen(transport, session -> new Reader()).port();
+            int port1 = listen(transport, (session, writer) -> new Reader(writer)).port();
+            int port2 = listen(transport, (session, writer) -> new Reader(writer)).port();
             try (Socket first = client(port1)) {
                 assertEcho(first, 42);
                 try (Socket excess = client(port2)) {
@@ -76,7 +76,7 @@ public class ForwardingTransportTest {
     public void outboundLimitClosesOnlyTheAffectedSessionAndRecovers() throws Exception {
         try (var target = new ForwardingTransport(2, 1);
              var proxy = new ForwardingTransport(2, 1)) {
-            int targetPort = listen(target, session -> new Reader()).port();
+            int targetPort = listen(target, (session, writer) -> new Reader(writer)).port();
             int proxyPort = listen(proxy, proxyTo(targetPort)).port();
             try (Socket first = client(proxyPort)) {
                 assertEcho(first, 10);
@@ -106,7 +106,7 @@ public class ForwardingTransportTest {
             }
             await(() -> proxy.activeSessions() == 0);
             try (var target = new ForwardingTransport(1, 1)) {
-                target.listen(targetPort, 0, session -> new Reader(), () -> {}, () -> {});
+                target.listen(targetPort, 0, (session, writer) -> new Reader(writer), () -> {}, () -> {});
                 try (Socket next = client(proxyPort)) {
                     assertEcho(next, 23);
                 }
@@ -118,7 +118,7 @@ public class ForwardingTransportTest {
     public void closeWakesBothReadTasksAndStopsTheListener() throws Exception {
         try (var target = new ForwardingTransport(1, 1);
              var proxy = new ForwardingTransport(1, 1)) {
-            int targetPort = listen(target, session -> new Reader()).port();
+            int targetPort = listen(target, (session, writer) -> new Reader(writer)).port();
             var listener = listen(proxy, proxyTo(targetPort));
             try (Socket active = client(listener.port())) {
                 assertEcho(active, 71);
@@ -138,7 +138,7 @@ public class ForwardingTransportTest {
     @Test
     public void rejectingTheInboundTaskKeepsTheListenerRunning() throws Exception {
         try (var transport = new ForwardingTransport(1, 1, rejectTask(1))) {
-            int port = listen(transport, session -> new Reader()).port();
+            int port = listen(transport, (session, writer) -> new Reader(writer)).port();
             try (Socket rejected = client(port)) {
                 assertClosedByPeer(rejected);
             }
@@ -153,7 +153,7 @@ public class ForwardingTransportTest {
     public void rejectingTheOutboundTaskClosesTheConnectedSocketAndReturnsCapacity() throws Exception {
         try (var target = new ForwardingTransport(1, 1);
              var proxy = new ForwardingTransport(1, 1, rejectTask(2))) {
-            int targetPort = listen(target, session -> new Reader()).port();
+            int targetPort = listen(target, (session, writer) -> new Reader(writer)).port();
             int proxyPort = listen(proxy, proxyTo(targetPort)).port();
             try (Socket rejected = client(proxyPort)) {
                 assertClosedByPeer(rejected);
@@ -171,24 +171,25 @@ public class ForwardingTransportTest {
         return task -> submissions.incrementAndGet() == ordinal ? null : virtual.newThread(task);
     }
 
-    private static ForwardingTransport.Listener listen(ForwardingTransport transport, Function<ForwardingTransport.Session, IReader> factory)
+    private static ForwardingTransport.Listener listen(ForwardingTransport transport,
+                                                        BiFunction<ForwardingTransport.Session, IWriter, IReader> factory)
             throws IOException {
         var listener = transport.listen(0, 0, factory, () -> assertFalse(Thread.currentThread().isVirtual()), () -> {});
         assertFalse(listener.thread().isVirtual());
         return listener;
     }
 
-    private static Function<ForwardingTransport.Session, IReader> proxyTo(int port) {
-        return session -> new Reader() {
+    private static BiFunction<ForwardingTransport.Session, IWriter, IReader> proxyTo(int port) {
+        return (session, inbound) -> new Reader(inbound) {
             private IWriter target;
 
             @Override
-            public int read(IWriter inbound, int id, byte[] bytes, int length) {
+            public int read(int id, byte[] bytes, int length) {
                 if (target == null) {
                     try {
-                        target = session.connect(LOOPBACK, port, new Reader() {
+                        target = session.connect(LOOPBACK, port, new Reader(inbound) {
                             @Override
-                            public int read(IWriter outbound, int clientId, byte[] payload, int count) {
+                            public int read(int clientId, byte[] payload, int count) {
                                 inbound.write(clientId, payload, count);
                                 return 0;
                             }
@@ -230,6 +231,13 @@ public class ForwardingTransportTest {
     }
 
     private static class Reader implements IReader {
+        private final IWriter writer;
+
+        private Reader(IWriter writer) {
+            assertNotNull(writer);
+            this.writer = writer;
+        }
+
         @Override
         public int begin(int clientId, String host, int port) {
             assertTrue(Thread.currentThread().isVirtual());
@@ -237,7 +245,7 @@ public class ForwardingTransportTest {
         }
 
         @Override
-        public int read(IWriter writer, int clientId, byte[] bytes, int length) {
+        public int read(int clientId, byte[] bytes, int length) {
             if (length > 0) writer.write(clientId, bytes, length);
             return 0;
         }

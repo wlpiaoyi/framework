@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -92,7 +93,18 @@ public final class ForwardingTransport implements AutoCloseable {
         return listen(new InetSocketAddress(port), timeoutSeconds, readerFactory, onBound, onStopped);
     }
 
+    public Listener listen(int port, int timeoutSeconds, BiFunction<Session, IWriter, IReader> readerFactory,
+                           Runnable onBound, Runnable onStopped) throws IOException {
+        return listen(new InetSocketAddress(port), timeoutSeconds, readerFactory, onBound, onStopped);
+    }
+
     public Listener listen(InetSocketAddress address, int timeoutSeconds, Function<Session, IReader> readerFactory,
+                           Runnable onBound, Runnable onStopped) throws IOException {
+        return listen(address, timeoutSeconds, (session, writer) -> readerFactory.apply(session), onBound, onStopped);
+    }
+
+    /** 创建入站 reader 时提供当前连接的回写通道。 */
+    public Listener listen(InetSocketAddress address, int timeoutSeconds, BiFunction<Session, IWriter, IReader> readerFactory,
                            Runnable onBound, Runnable onStopped) throws IOException {
         int timeoutMillis = Math.multiplyExact(timeoutSeconds, 1000);
         if (timeoutMillis < 0) throw new IllegalArgumentException("Read timeout must not be negative");
@@ -109,13 +121,20 @@ public final class ForwardingTransport implements AutoCloseable {
     public Listener listenTls(InetSocketAddress address, int timeoutSeconds, ForwardingTls tls,
                               Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped)
             throws IOException {
+        return listenTls(address, timeoutSeconds, tls, (session, writer) -> readerFactory.apply(session), onBound, onStopped);
+    }
+
+    /** 仅在 TLS 和应用协议校验通过后，将当前连接的回写通道交给 reader 工厂。 */
+    public Listener listenTls(InetSocketAddress address, int timeoutSeconds, ForwardingTls tls,
+                              BiFunction<Session, IWriter, IReader> readerFactory, Runnable onBound, Runnable onStopped)
+            throws IOException {
         int timeoutMillis = Math.multiplyExact(timeoutSeconds, 1000);
         if (timeoutMillis < 0) throw new IllegalArgumentException("Read timeout must not be negative");
         return startListener(tls.newListener(address), timeoutMillis, tls, readerFactory, onBound, onStopped);
     }
 
     private Listener startListener(ServerSocket listener, int timeoutMillis, ForwardingTls tls,
-                                   Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped)
+                                   BiFunction<Session, IWriter, IReader> readerFactory, Runnable onBound, Runnable onStopped)
             throws IOException {
         synchronized (lifecycle) {
             if (!closed) {
@@ -136,7 +155,7 @@ public final class ForwardingTransport implements AutoCloseable {
     }
 
     private void accept(ServerSocket listener, int timeoutMillis, ForwardingTls tls,
-                        Function<Session, IReader> readerFactory, Runnable onBound, Runnable onStopped) {
+                        BiFunction<Session, IWriter, IReader> readerFactory, Runnable onBound, Runnable onStopped) {
         // clientId 仅用于当前监听端口的会话追踪，不是跨端口或跨进程的全局 ID。
         AtomicInteger nextId = new AtomicInteger();
         try {
@@ -158,7 +177,8 @@ public final class ForwardingTransport implements AutoCloseable {
                                 verifyTunnel(secureSocket, tls, session.id);
                             }
                             socket.setSoTimeout(timeoutMillis);
-                            read(socket, session.id, readerFactory.apply(session), null, tls == null);
+                            IWriter writer = new SocketWriter(socket);
+                            read(socket, session.id, readerFactory.apply(session, writer), writer, tls == null);
                         } catch (IOException e) {
                             // 监听继续运行；当前任务的 finally 会关闭会话并归还配额。
                             log.debug("[fw-socket] admission failed clientId={} cause={}",
@@ -390,20 +410,19 @@ public final class ForwardingTransport implements AutoCloseable {
         }
     }
 
-    private static void read(Socket socket, int id, IReader reader, IWriter existingWriter, boolean initialRead) {
+    private static void read(Socket socket, int id, IReader reader, IWriter writer, boolean initialRead) {
         if (reader == null || socket.isClosed()) return;
         boolean began = false;
         try {
-            IWriter writer = existingWriter != null ? existingWriter : new SocketWriter(socket);
             var input = socket.getInputStream();
             began = true;
             if (reader.begin(id, writer.getServerHost(), writer.getServerPort()) == -1) return;
             byte[] buffer = new byte[ForwardUtils.BUFF_CACHE_SIZE];
             // 非 TLS 入站监听可先发出长度为 0 的合成回调；不是 socket EOF。
             // request 借它发送空首帧，使实际目标可以先于本地客户端发送数据。
-            if (initialRead && reader.read(writer, id, buffer, 0) == -1) return;
+            if (initialRead && reader.read(id, buffer, 0) == -1) return;
             for (int length; (length = input.read(buffer)) != -1; ) {
-                if (reader.read(writer, id, buffer, length) == -1) return;
+                if (reader.read(id, buffer, length) == -1) return;
             }
         } catch (Exception e) {
             if (began) {

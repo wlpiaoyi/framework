@@ -2,9 +2,7 @@ package org.wlpiaoyi.framework.utils.socket.server;
 
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import org.wlpiaoyi.framework.utils.socket.Builder;
 import org.wlpiaoyi.framework.utils.socket.IReader;
-import org.wlpiaoyi.framework.utils.socket.IWriter;
 import org.wlpiaoyi.framework.utils.thread.Runnable;
 
 import java.io.IOException;
@@ -33,9 +31,6 @@ class ClientRunner implements Runnable<java.lang.Runnable, Integer> {
     // Interface for reading data from the client
     private final IReader reader;
 
-    // Interface for writing data to the client
-    private final IWriter writer;
-
     /**
      * <p><b>{@code @description:}</b>
      * <div style='border-radius: 12px; padding: 5px; margin-left: 5px; margin-bottom: 5px;'>
@@ -59,12 +54,16 @@ class ClientRunner implements Runnable<java.lang.Runnable, Integer> {
      * <p><b>{@code @author:}</b>wlpiaoyi</p>
      * <hr/>
      */
-    ClientRunner(Socket sClient, int clientId, IReader iReader, int bufferSize) throws IOException {
+    ClientRunner(Socket sClient, int clientId, IReader iReader, int bufferSize) {
         this.sClient = sClient;
         this.clientId = clientId;
         this.reader = iReader;
-        this.writer = Builder.getWriter(this.sClient, this.sClient.getInetAddress().getHostAddress(), this.sClient.getPort());
         this.bufferSize = bufferSize;
+    }
+
+    int begin() {
+        return this.reader.begin(this.clientId,
+                this.sClient.getInetAddress().getHostAddress(), this.sClient.getPort());
     }
 
     /**
@@ -95,7 +94,7 @@ class ClientRunner implements Runnable<java.lang.Runnable, Integer> {
             InputStream in = this.sClient.getInputStream();
             byte[] readBytes = new byte[this.bufferSize];
             int readLen = 0;
-            if(this.reader.read(this.writer, this.clientId, readBytes, readLen) == -1) return -1;
+            if(this.reader.read(this.clientId, readBytes, readLen) == -1) return -1;
             while (true) {
 //                if(!Thread.currentThread().isInterrupted()){
 //                    log.warn("ClientRunner.run. Error occurred while reading from server {}:{} clientId:{}", this.sClient.getInetAddress(), this.sClient.getPort(), this.clientId);
@@ -111,7 +110,7 @@ class ClientRunner implements Runnable<java.lang.Runnable, Integer> {
                             this.sClient.getLocalPort(), this.clientId,
                             this.sClient.getInetAddress().getHostAddress(), this.sClient.getPort(), readLen);
                 }
-                if(this.reader.read(this.writer, this.clientId, readBytes, readLen) == -1) break;
+                if(this.reader.read(this.clientId, readBytes, readLen) == -1) break;
             }
             log.debug("ClientRunner.run. Data reception completed for Client ID: {}", this.clientId);
         } catch (Exception e) {

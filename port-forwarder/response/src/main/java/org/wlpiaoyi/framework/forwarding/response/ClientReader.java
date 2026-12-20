@@ -62,14 +62,13 @@ public class ClientReader implements IReader {
      * 同一目标连接由一个读任务按顺序处理；多个目标共享隧道时，由 writer 保证每帧连续写入。
      * </p>
      *
-     * @param writer   目标侧 writer（当前未使用）
      * @param clientId 连接唯一标识
      * @param readBytes 读取到的字节数组
      * @param readLen   本次读取有效长度
      * @return 固定返回 0
      */
     @Override
-    public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
+    public int read(int clientId, byte[] readBytes, int readLen) {
         this.messageId++;
         if (this.messageId < 0) this.messageId = 1;
 

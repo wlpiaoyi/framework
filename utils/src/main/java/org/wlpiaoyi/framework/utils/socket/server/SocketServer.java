@@ -6,10 +6,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.utils.MapUtils;
 import org.wlpiaoyi.framework.utils.socket.Builder;
 import org.wlpiaoyi.framework.utils.socket.IReader;
+import org.wlpiaoyi.framework.utils.socket.IWriter;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.*;
@@ -47,7 +49,7 @@ public class SocketServer {
     // Flag to control whether the server is running
     private volatile boolean running = false;
 
-    private LoadReader loadReader;
+    private LoadReaderWithWriter loadReader;
 
     /** 在 {@link ServerSocket} 绑定成功之后、进入 accept 循环之前调用一次；可用于标记监听已就绪。 */
     private Runnable onBound;
@@ -83,9 +85,15 @@ public class SocketServer {
         return new SocketServer(port, bufferSize, timeOut);
     }
 
-    public SocketServer setLoadReader(LoadReader loadReader){
+    /** 提供在 reader 构造时绑定当前连接 writer 的入口，不改变读取回调的签名。 */
+    public SocketServer setLoadReaderWithWriter(LoadReaderWithWriter loadReader) {
         this.loadReader = loadReader;
         return this;
+    }
+
+    IReader loadReader(Socket socket, int clientId) throws IOException {
+        return this.loadReader.loadReader(clientId,
+                Builder.getWriter(socket, socket.getInetAddress().getHostAddress(), socket.getPort()));
     }
 
     public SocketServer setOnBound(Runnable onBound) {
@@ -153,9 +161,18 @@ public class SocketServer {
 //                log.debug("SocketServer.listener. Waiting for client connections...");
                 // Accept a new client connection
                 var clientSocket = serverSocket.accept();
-                clientSocket.setSoTimeout(this.timeOut * 1000);
-//                log.debug("SocketServer.listener. Accepted client connection from: {}", clientSocket.getInetAddress().getHostAddress());
-                IReader reader = this.loadReader.loadReader(clientId);
+                IReader reader;
+                try {
+                    clientSocket.setSoTimeout(this.timeOut * 1000);
+                    reader = loadReader(clientSocket, clientId);
+                } catch (IOException | RuntimeException | Error e) {
+                    try {
+                        clientSocket.close();
+                    } catch (IOException closeError) {
+                        e.addSuppressed(closeError);
+                    }
+                    throw e;
+                }
                 if(reader == null){
                     log.warn("SocketServer.listener. No reader for client: {}", clientId);
                     clientSocket.close();
@@ -166,7 +183,7 @@ public class SocketServer {
                 var onFinish = new ClientOnFinish(client, this, reader);
                 // Add the client to the map of active clients
                 this.clientMaps.put(client.getClientId(), client);
-                if(reader.begin(clientId, clientSocket.getInetAddress().getHostAddress(), clientSocket.getPort()) == -1){
+                if(client.begin() == -1){
                     log.warn("SocketServer.listener. Reader begin failed for client: {}", clientId);
                     this.close(clientId);
                     continue;
@@ -290,8 +307,8 @@ public class SocketServer {
         }
     }
 
-    public interface LoadReader {
-        IReader loadReader(long clientId);
+    public interface LoadReaderWithWriter {
+        IReader loadReader(long clientId, IWriter writer);
     }
 
 }

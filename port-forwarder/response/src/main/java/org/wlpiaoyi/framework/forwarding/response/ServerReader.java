@@ -32,6 +32,9 @@ public class ServerReader implements IReader {
     private final ForwardingTransport.Session session;
     private final ForwardingWireProtocol wireProtocol;
 
+    /** 写回 request 的隧道通道，由监听器创建此 reader 时传入。 */
+    private final IWriter tunnelWriter;
+
     /** 仅由本会话的入站读任务访问。 */
     private final Map<String, IWriter> targetWriters = new HashMap<>();
 
@@ -41,9 +44,10 @@ public class ServerReader implements IReader {
     /** 粘包/拆包缓冲区 */
     private final BufferCaches bufferCaches = new BufferCaches();
 
-    public ServerReader(ForwardingTransport.Session session, ForwardingWireProtocol wireProtocol) {
+    public ServerReader(ForwardingTransport.Session session, ForwardingWireProtocol wireProtocol, IWriter tunnelWriter) {
         this.session = session;
         this.wireProtocol = wireProtocol;
+        this.tunnelWriter = tunnelWriter;
     }
 
     /**
@@ -63,22 +67,21 @@ public class ServerReader implements IReader {
     /**
      * 收到 request 隧道数据时的回调。
      * <p>
-     * 循环调用私有 {@link #read} 处理所有完整帧，解决 TCP 粘包问题。
+     * 循环调用 {@link #read(int, byte[], int, int)} 处理所有完整帧，解决 TCP 粘包问题。
      * </p>
      *
-     * @param writer   用于回写数据的 writer（传递给 ClientReader）
      * @param clientId 连接唯一标识
      * @param readBytes 读取到的字节数组
      * @param readLen   本次读取有效长度
      * @return 当前输入处理完或还需更多数据时返回 0；目标建连失败返回 -1 结束会话
      */
     @Override
-    public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
+    public int read(int clientId, byte[] readBytes, int readLen) {
         if (readLen == 0) return 0;
         log.debug("[fw-res] peer-read clientId={} chunkLen={}", clientId, readLen);
-        int off = this.read(writer, clientId, readBytes, 0, readLen);
+        int off = this.read(clientId, readBytes, 0, readLen);
         while (off > 0) {
-            off = this.read(writer, clientId, readBytes, off, readLen);
+            off = this.read(clientId, readBytes, off, readLen);
         }
         return off;
     }
@@ -115,12 +118,12 @@ public class ServerReader implements IReader {
     }
 
     /** 同一会话内复用同一目标的连接；不同会话不共享 writer 或目标 socket。 */
-    private IWriter getTargetWriter(int clientId, String host, int port, IWriter serverWriter) {
+    private IWriter getTargetWriter(int clientId, String host, int port) {
         String key = host + ":" + port;
         IWriter targetWriter = targetWriters.get(key);
         if (targetWriter != null) return targetWriter;
         try {
-            targetWriter = session.connect(host, port, new ClientReader(serverWriter, wireProtocol));
+            targetWriter = session.connect(host, port, new ClientReader(tunnelWriter, wireProtocol));
             targetWriters.put(key, targetWriter);
             log.info("[fw-res] target-channel-open clientId={} target={}:{}", clientId, host, port);
             return targetWriter;
@@ -141,14 +144,13 @@ public class ServerReader implements IReader {
      * </ol>
      * </p>
      *
-     * @param writer   用于回写的 writer
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理起始偏移
      * @param len      本次读取的结束下标（不包含）
      * @return 有剩余输入时返回下一帧下标；输入已消费或帧不完整返回 0；建连失败返回 -1
      */
-    private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
+    private int read(int clientId, byte[] bytes, int off, int len) {
         int cOff = -1;
         try {
             this.messageId++;
@@ -176,7 +178,7 @@ public class ServerReader implements IReader {
                     clientId, message.getId(), wireProtocol, frameLength, payload == null ? 0 : payload.length);
 
             // 即使没有载荷也要建立目标连接：空首帧允许由目标先发送业务数据。
-            IWriter targetWriter = this.getTargetWriter(clientId, message.getHost(), message.getPort(), writer);
+            IWriter targetWriter = this.getTargetWriter(clientId, message.getHost(), message.getPort());
             if (targetWriter == null) return -1;
 
             if (payload != null && payload.length > 0) {

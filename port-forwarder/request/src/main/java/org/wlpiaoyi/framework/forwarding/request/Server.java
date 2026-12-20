@@ -49,7 +49,7 @@ public class Server implements AutoCloseable {
             int port = Integer.parseInt(k.toString());
             try {
                 String target = ForwardUtils.getRequestServerAddress(port);
-                transport.listen(port, timeOut, session -> new ServerReader(port, session, hub, tls),
+                transport.listen(port, timeOut, (session, writer) -> new ServerReader(port, session, hub, tls, writer),
                         () -> {
                             ForwardingPortStats.markListenRunning(port);
                             log.info("[fw-req] listen port={} -> target {}", port, target);

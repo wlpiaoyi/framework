@@ -36,6 +36,9 @@ public class ServerReader implements IReader {
     private final Optional<ForwardingTls> tls;
     private final ForwardingWireProtocol wireProtocol;
 
+    /** 本地应用连接的回写通道，由监听器创建此 reader 时传入。 */
+    private final IWriter localWriter;
+
     /** 仅由本会话的入站读任务访问。 */
     private IWriter hubWriter;
 
@@ -49,11 +52,12 @@ public class ServerReader implements IReader {
     private final int serverPort;
 
     public ServerReader(int serverPort, ForwardingTransport.Session session, InetSocketAddress hub,
-                        Optional<ForwardingTls> tls) {
+                        Optional<ForwardingTls> tls, IWriter localWriter) {
         this.serverPort = serverPort;
         this.session = session;
         this.hub = hub;
         this.tls = tls;
+        this.localWriter = localWriter;
         this.wireProtocol = tls.map(ForwardingTls::wireProtocol).orElse(ForwardingWireProtocol.LEGACY_V1);
     }
 
@@ -84,14 +88,13 @@ public class ServerReader implements IReader {
      * </ol>
      * </p>
      *
-     * @param writer   用于回写数据的 writer（此处主要给 {@link ClientReader} 回写用）
      * @param clientId 连接唯一标识
      * @param bytes    原始字节数组
      * @param len      本次读取到的有效长度
      * @return 正常返回 0，Hub 建连失败返回 -1 结束会话
      */
     @Override
-    public int read(IWriter writer, int clientId, byte[] bytes, int len) {
+    public int read(int clientId, byte[] bytes, int len) {
         this.messageId++;
         if (this.messageId < 0) this.messageId = 1;
         if (log.isDebugEnabled()) {
@@ -121,7 +124,7 @@ public class ServerReader implements IReader {
         if (hubWriter == null) {
             // 同一次建连注册独立的回读任务，接收 Hub 回帧并写回原来的本地客户端。
             try {
-                var reader = new ClientReader(writer, serverPort, wireProtocol);
+                var reader = new ClientReader(localWriter, serverPort, wireProtocol);
                 hubWriter = tls.isPresent()
                         ? session.connectTls(respHost, respPort, reader, tls.get())
                         : session.connect(respHost, respPort, reader);

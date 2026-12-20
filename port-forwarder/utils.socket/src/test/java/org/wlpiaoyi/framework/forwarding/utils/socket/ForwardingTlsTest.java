@@ -70,10 +70,10 @@ public class ForwardingTlsTest {
         try (var hub = new ForwardingTransport(1, 1);
              var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2), session -> new Reader() {
+                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2), (session, writer) -> new Reader(writer) {
                         private final BufferCaches frame = new BufferCaches();
 
-                        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+                        @Override public int read(int id, byte[] bytes, int len) {
                             if (frame.loadIfNeed(bytes, 0, len) < 0) return 0;
                             var request = new RequestMessage(0);
                             request.formatBytes(frame.getBuffers(), 0, frame.getFrameLength());
@@ -130,7 +130,7 @@ public class ForwardingTlsTest {
              var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
                     tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2),
-                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+                    (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
             socket.setEnabledProtocols(new String[]{"TLSv1.2"});
             socket.setSoTimeout(5000);
             socket.connect(new InetSocketAddress("localhost", port), 5000);
@@ -147,7 +147,7 @@ public class ForwardingTlsTest {
         try (var target = new ForwardingTransport(1, 1);
              var hub = new ForwardingTransport(1, 1);
              var request = new ForwardingTransport(1, 1)) {
-            int targetPort = target.listen(0, 0, session -> new Reader() {
+            int targetPort = target.listen(0, 0, (session, writer) -> new Reader(writer) {
                 @Override public int begin(int id, String host, int port) {
                     targetConnections.incrementAndGet();
                     return 1;
@@ -155,9 +155,9 @@ public class ForwardingTlsTest {
             }, () -> {}, () -> {}).port();
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
                     tls(RESPONSE, "hub", "trusted-request", 1500, TLS_V2),
-                    session -> {
+                    (session, writer) -> {
                         readers.incrementAndGet();
-                        return proxy(session, LOOPBACK, targetPort, null);
+                        return proxy(session, writer, LOOPBACK, targetPort, null);
                     }, () -> {}, () -> {}).port();
 
             var noCertificate = SSLContext.getInstance("TLSv1.3");
@@ -193,7 +193,7 @@ public class ForwardingTlsTest {
             assertEquals(0, targetConnections.get());
 
             var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
-            int requestPort = request.listen(0, 0, session -> proxy(session, "localhost", hubPort, requestTls),
+            int requestPort = request.listen(0, 0, (session, writer) -> proxy(session, writer, "localhost", hubPort, requestTls),
                     () -> {}, () -> {}).port();
             try (var client = localClient(requestPort)) {
                 for (int value : new int[]{18, 123, 221}) {
@@ -213,7 +213,7 @@ public class ForwardingTlsTest {
         try (var hub = new ForwardingTransport(1, 1)) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
                     tls(RESPONSE, "hub", "trusted-request", 3000, TLS_V2),
-                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+                    (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
             var legacy = tls(REQUEST, "request", "trusted-hub", 3000);
             try (var socket = legacy.newClientSocket()) {
                 assertRejected(socket, port);
@@ -237,14 +237,14 @@ public class ForwardingTlsTest {
              var request = new ForwardingTransport(1, 1)) {
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
                     tls(RESPONSE, "hub", "trusted-request", 3000),
-                    session -> new Reader() {
-                        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+                    (session, writer) -> new Reader(writer) {
+                        @Override public int read(int id, byte[] bytes, int len) {
                             legacyReads.incrementAndGet();
-                            return super.read(writer, id, bytes, len);
+                            return super.read(id, bytes, len);
                         }
                     }, () -> {}, () -> {}).port();
             var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
-            int port = request.listen(0, 0, session -> proxy(session, "localhost", hubPort, requestTls),
+            int port = request.listen(0, 0, (session, writer) -> proxy(session, writer, "localhost", hubPort, requestTls),
                     () -> {}, () -> {}).port();
             try (var client = localClient(port)) {
                 client.getOutputStream().write(37);
@@ -274,12 +274,12 @@ public class ForwardingTlsTest {
              var request = new ForwardingTransport(1, 1)) {
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
                     tls(RESPONSE, "hub", "trusted-request", 3000),
-                    session -> { readers.incrementAndGet(); return new Reader(); }, () -> {}, () -> {}).port();
+                    (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
             var trusted = tls(REQUEST, "request", "trusted-hub", 3000);
             var wrongTrust = tls(REQUEST, "request", "wrong-trust", 3000);
             for (int port : new int[]{
-                    request.listen(0, 0, s -> proxy(s, LOOPBACK, hubPort, trusted), () -> {}, () -> {}).port(),
-                    request.listen(0, 0, s -> proxy(s, "localhost", hubPort, wrongTrust), () -> {}, () -> {}).port()}) {
+                    request.listen(0, 0, (s, writer) -> proxy(s, writer, LOOPBACK, hubPort, trusted), () -> {}, () -> {}).port(),
+                    request.listen(0, 0, (s, writer) -> proxy(s, writer, "localhost", hubPort, wrongTrust), () -> {}, () -> {}).port()}) {
                 try (var client = localClient(port)) {
                     assertClosed(client);
                 }
@@ -296,7 +296,7 @@ public class ForwardingTlsTest {
             silentHub.setSoTimeout(5000);
             var credentials = tls(REQUEST, "request", "trusted-hub", 500);
             int port = request.listen(0, 0,
-                    session -> proxy(session, "localhost", silentHub.getLocalPort(), credentials),
+                    (session, writer) -> proxy(session, writer, "localhost", silentHub.getLocalPort(), credentials),
                     () -> {}, () -> {}).port();
             try (var client = localClient(port); var ignored = silentHub.accept()) {
                 assertClosed(client);
@@ -330,15 +330,16 @@ public class ForwardingTlsTest {
         }
     }
 
-    private static Reader proxy(ForwardingTransport.Session session, String host, int port, ForwardingTls tls) {
-        return new Reader() {
+    private static Reader proxy(ForwardingTransport.Session session, IWriter caller, String host, int port,
+                                ForwardingTls tls) {
+        return new Reader(caller) {
             private IWriter onward;
 
             @Override
-            public int read(IWriter caller, int id, byte[] bytes, int length) {
+            public int read(int id, byte[] bytes, int length) {
                 if (onward == null) {
-                    Reader echoBack = new Reader() {
-                        @Override public int read(IWriter writer, int channel, byte[] reply, int count) {
+                    Reader echoBack = new Reader(caller) {
+                        @Override public int read(int channel, byte[] reply, int count) {
                             caller.write(channel, reply, count);
                             return 0;
                         }
@@ -357,8 +358,15 @@ public class ForwardingTlsTest {
     }
 
     private static class Reader implements IReader {
+        private final IWriter writer;
+
+        private Reader(IWriter writer) {
+            assertNotNull(writer);
+            this.writer = writer;
+        }
+
         @Override public int begin(int id, String host, int port) { return 1; }
-        @Override public int read(IWriter writer, int id, byte[] bytes, int len) {
+        @Override public int read(int id, byte[] bytes, int len) {
             if (len != 0) writer.write(id, bytes, len);
             return 0;
         }

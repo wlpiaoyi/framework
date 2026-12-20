@@ -1,6 +1,6 @@
 # 在 Linux 上用 Docker Compose 启动 response
 
-这份配置只启动后端 `response`（Hub），容器执行 `java -jar response.jar`，不启动 `request`。部署机需要 Docker Engine 和 Docker Compose 插件（`docker compose`），不需要安装宿主机 Java。
+这份配置只启动后端 `response`（Hub），容器用 Java 21 运行 `response.jar`，不启动 `request`。部署机需要 Docker Engine 和 Docker Compose 插件（`docker compose`），不需要安装宿主机 Java。
 
 ## 准备文件
 
@@ -38,11 +38,55 @@ Compose 会从部署目录自动读取 `.env` 并把变量传给容器，不需�
 在 Linux 的部署目录执行：
 
 ```sh
-docker compose up -d
-docker compose logs -f response
+docker-compose up -d
+docker-compose logs -f response
 ```
 
-停止服务：`docker compose down`。
+容器和 Java 日志均使用东八区（`Asia/Shanghai`，UTC+08:00）。更新 Compose 配置后重新执行 `docker-compose up -d`，可用 `docker-compose exec response date +%z` 确认容器输出 `+0800`。
+
+`docker-compose ps` 中的容器名为 `port-forwarder-response`，可在 `docker-compose.yml` 的 `container_name` 中修改。镜像仍是 `eclipse-temurin:21-jre`。服务名仍是 `response`，`docker-compose logs -f response` 不用改。
+
+## 查看进程
+
+在部署目录执行：
+
+```sh
+# 查看运行中的容器：NAME 为 port-forwarder-response，STATUS 为 Up 表示在运行，PORTS 为端口映射
+docker-compose ps
+
+# 同时列出已退出的容器，STATUS 为 Exited (code) 时用 docker-compose logs response 查看退出原因
+docker-compose ps -a
+
+# 查看 response 容器内的进程，应能看到 java -Duser.timezone=Asia/Shanghai -jar response.jar
+docker-compose top response
+```
+
+`ps`、`top`、`logs` 后面跟的是服务名 `response`，不是容器名 `port-forwarder-response`。
+
+## 重启
+
+在部署目录执行，按修改内容选择命令：
+
+```sh
+# 只改了 fw_config/forwarding/response.json：重启容器，Java 启动时重新读取配置
+docker-compose restart response
+
+# 改了 docker-compose.yml 或 .env（端口、密码、时区、容器名等）：按新配置重建容器
+docker-compose up -d
+
+# 替换了 response.jar：强制重建容器
+docker-compose up -d --force-recreate
+
+# 完全停止后再启动
+docker-compose down
+docker-compose up -d
+```
+
+`docker-compose restart` 不会读取新的 Compose 配置，改了 `docker-compose.yml` 或 `.env` 后要用 `docker-compose up -d`。`response.jar` 是单文件挂载，用 `mv` 或先写临时文件再改名的方式替换后，容器内可能仍是旧文件，所以要加 `--force-recreate`。
+
+重启 Linux 上的 Docker 服务本身：`sudo systemctl restart docker`。当前 `docker-compose.yml` 未配置 `restart:` 策略，Docker 或服务器重启后需回到部署目录再执行 `docker-compose up -d`。需要自动启动时，在 `response` 服务下加 `restart: unless-stopped`。
+
+停止服务：`docker-compose down`。
 
 `request.json` 的 `host` 填 Docker 宿主机上可访问的地址和端口（默认 `8282`），地址要匹配 response 证书的 SAN。若只改宿主机端口，例如改为 `18282`，把 Compose 映射改为 `"18282:8282"`，容器内的 `port` 不变。
 

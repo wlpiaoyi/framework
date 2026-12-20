@@ -62,20 +62,19 @@ public class ClientReader implements IReader {
      * 收到 Hub 数据时的回调。
      * <p>
      * 由于 TCP 是流式协议，单次 read 可能包含多个完整消息，也可能只包含部分消息。
-     * 因此使用循环调用私有 {@link #read} 方法，确保一次回调中处理所有完整帧。
+     * 因此循环调用 {@link #read(int, byte[], int, int)}，一次回调中处理所有完整帧。
      * </p>
      *
-     * @param writer   Hub 侧的 writer（当前未使用）
      * @param clientId 连接唯一标识
      * @param readBytes 读取到的字节数组
      * @param readLen   本次读取到的有效长度
      * @return 固定返回 0
      */
     @Override
-    public int read(IWriter writer, int clientId, byte[] readBytes, int readLen) {
-        int off = this.read(writer, clientId, readBytes, 0, readLen);
+    public int read(int clientId, byte[] readBytes, int readLen) {
+        int off = this.read(clientId, readBytes, 0, readLen);
         while (off > 0) {
-            off = this.read(writer, clientId, readBytes, off, readLen);
+            off = this.read(clientId, readBytes, off, readLen);
         }
         return 0;
     }
@@ -121,14 +120,13 @@ public class ClientReader implements IReader {
      * </ol>
      * </p>
      *
-     * @param writer   Hub 侧 writer
      * @param clientId 连接唯一标识
      * @param bytes    字节数组
      * @param off      本次处理的起始偏移量
      * @param len      本次读取的结束下标（不包含）
      * @return 有剩余输入时返回下一帧下标，否则返回 0；未完整的帧保留到下次读取
      */
-    private int read(IWriter writer, int clientId, byte[] bytes, int off, int len) {
+    private int read(int clientId, byte[] bytes, int off, int len) {
         int cOff = -1;
         try {
             this.messageId++;

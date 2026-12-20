@@ -7,9 +7,10 @@ import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.utils.MapUtils;
 import org.wlpiaoyi.framework.utils.socket.IReader;
+import org.wlpiaoyi.framework.utils.socket.IWriter;
 
 import java.io.IOException;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /**
  * response 模块的核心服务端启动器。
@@ -39,7 +40,8 @@ public class Server implements AutoCloseable {
                 mode, wireProtocol, address, ForwardUtils.BUFF_CACHE_SIZE, timeOut);
         Runnable onBound = () -> log.info("[fw-res] {} listening address={}", mode, address);
         Runnable onStopped = () -> log.info("[fw-res] listener stopped address={}", address);
-        Function<ForwardingTransport.Session, IReader> readerFactory = session -> new ServerReader(session, wireProtocol);
+        BiFunction<ForwardingTransport.Session, IWriter, IReader> readerFactory =
+                (session, writer) -> new ServerReader(session, wireProtocol, writer);
         // 监听模式在启动时确定，同一端口不会在 TLS 与普通 TCP 间自动切换。
         var listener = tls.isPresent()
                 ? transport.listenTls(address, timeOut, tls.get(), readerFactory, onBound, onStopped)
