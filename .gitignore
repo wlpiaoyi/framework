@@ -41,7 +41,7 @@ lab/document/target/
 fw_config/selenium/chromedriver
 fw_config/selenium/chromedriver
 fw_config/selenium/cur_date.dat
-fw_config/forwarding/tls/
+fw_config/forwarding/tls-dev/
 /fw_config/forwarding/key.pri
 /fw_config/forwarding/key.pub
 /fw_config/forwarding/legacy-keys/
@@ -56,3 +56,4 @@ lab/iotda/target/
 .data/
 .logs/
 logs/
+fw_config/forwarding/tls/

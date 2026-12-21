@@ -48,10 +48,10 @@ $env:FW_RESPONSE_TRUSTSTORE_PASSWORD = New-StorePassword
 $TlsDir = 'tls'
 New-Item -ItemType Directory -Path $TlsDir | Out-Null
 
-$env:FW_REQUEST_KEYSTORE_PASSWORD    = 'Demo-Request-Key-123'
-$env:FW_REQUEST_TRUSTSTORE_PASSWORD  = 'Demo-Request-Trust-123'
-$env:FW_RESPONSE_KEYSTORE_PASSWORD   = 'Demo-Response-Key-123'
-$env:FW_RESPONSE_TRUSTSTORE_PASSWORD = 'Demo-Response-Trust-123'
+$env:FW_REQUEST_KEYSTORE_PASSWORD    = 'H#HFI127%#jdg'
+$env:FW_REQUEST_TRUSTSTORE_PASSWORD  = 'hfIW&46vdREfLO'
+$env:FW_RESPONSE_KEYSTORE_PASSWORD   = 'Nfi*&ad457FGqi'
+$env:FW_RESPONSE_TRUSTSTORE_PASSWORD = 'Rifj$h*3fUzmY90'
 ```
 
 接着执行第 2 节的 **request** 生成命令和第 3 节的导出及导入命令。不要重新执行第 1 节，也不用再生成 Hub 证书。四个 `.p12` 都在 `$TlsDir`；要用它们做本机联调，将两端 JSON 中的证书库路径指向该目录，request 的 `host` 使用 `127.0.0.1:8282`。在设置了变量的 PowerShell 中用 `Start-Process` 分别启动两个 JAR，或在 IDE 的两个运行配置中分别填入对应变量。
@@ -59,8 +59,8 @@ $env:FW_RESPONSE_TRUSTSTORE_PASSWORD = 'Demo-Response-Trust-123'
 **如果 `.p12` 已经生成，只是在 Debug 时缺少环境变量，不用重新生成。** 在 IntelliJ IDEA 打开 **Run → Edit Configurations → response → Environment variables**。若两个文件都是用上述 Demo 密码生成的，填写两条：
 
 ```text
-FW_RESPONSE_KEYSTORE_PASSWORD=Demo-Response-Key-123
-FW_RESPONSE_TRUSTSTORE_PASSWORD=Demo-Response-Trust-123
+FW_RESPONSE_KEYSTORE_PASSWORD=Nfi*&ad457FGqi
+FW_RESPONSE_TRUSTSTORE_PASSWORD=Rifj$h*3fUzmY90
 ```
 
 如果只有 `response.p12` 使用了 Demo 密码，第二条仍要填 `response-trust.p12` 的实际密码。保存后重新启动 Debug。`response.json` 的 `tls` 中仅填写环境变量**名**：
@@ -70,7 +70,7 @@ FW_RESPONSE_TRUSTSTORE_PASSWORD=Demo-Response-Trust-123
 "trustStorePasswordEnv": "FW_RESPONSE_TRUSTSTORE_PASSWORD"
 ```
 
-`Missing password environment variable: Demo-Response-Key-123` 表示把密码值写进了 JSON 的 `keyStorePasswordEnv`；改回变量名，再把密码值填入 IDE。若报的是 `Missing password environment variable: FW_RESPONSE_KEYSTORE_PASSWORD`，则是启动的 JVM 没收到该变量。已打开的 IDE 不会自动继承另一个 PowerShell 中刚设置的 `$env:`。
+`Missing password environment variable: Nfi*&ad457FGqi` 表示把密码值写进了 JSON 的 `keyStorePasswordEnv`；改回变量名，再把密码值填入 IDE。若报的是 `Missing password environment variable: FW_RESPONSE_KEYSTORE_PASSWORD`，则是启动的 JVM 没收到该变量。已打开的 IDE 不会自动继承另一个 PowerShell 中刚设置的 `$env:`。
 
 ## 2. 生成两端私钥和证书
 
@@ -135,13 +135,15 @@ keytool -importcert -noprompt -alias request -file "$TlsDir/request.crt" `
 启动 response（Hub）：
 
 ```powershell
-$env:FW_RESPONSE_KEYSTORE_PASSWORD='Demo-Response-Key-123'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='Demo-Response-Trust-123'; java -jar .\response.jar
+$env:FW_RESPONSE_KEYSTORE_PASSWORD='Nfi*&ad457FGqi'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='Rifj$h*3fUzmY90'; java -jar .\response.jar
+FW_RESPONSE_KEYSTORE_PASSWORD=Nfi*&ad457FGqi; FW_RESPONSE_TRUSTSTORE_PASSWORD=Rifj$h*3fUzmY90
 ```
 
 另开一个 PowerShell，在包含 request 配置的工作目录启动 request：
 
 ```powershell
-$env:FW_REQUEST_KEYSTORE_PASSWORD='Demo-Request-Key-123'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='Demo-Request-Trust-123'; java -jar .\request.jar
+$env:FW_REQUEST_KEYSTORE_PASSWORD='H#HFI127%#jdg'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='hfIW&46vdREfLO'; java -jar .\request.jar
+FW_REQUEST_KEYSTORE_PASSWORD=H#HFI127%#jdg; FW_REQUEST_TRUSTSTORE_PASSWORD=hfIW&46vdREfLO
 ```
 
 每条命令的两个密码必须分别与该端的 `keyStore`、`trustStore` 文件匹配。Java 会继承当前 PowerShell 设置的环境变量，无需传 `-D`；配置文件的 `keyStorePasswordEnv` 和 `trustStorePasswordEnv` 仍然只填变量名。配置和证书的相对路径按**当前工作目录**解析，不按 JAR 所在目录解析。

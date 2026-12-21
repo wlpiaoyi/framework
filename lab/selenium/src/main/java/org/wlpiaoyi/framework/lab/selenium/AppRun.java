@@ -2,6 +2,7 @@ package org.wlpiaoyi.framework.lab.selenium;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.lab.selenium.for12123.BrowserBase;
+import org.wlpiaoyi.framework.lab.selenium.for12123.violate.test.BrowserViolate;
 import org.wlpiaoyi.framework.utils.ValueUtils;
 
 @Slf4j
@@ -17,7 +18,7 @@ public class AppRun {
             int type = Integer.parseInt(args[0]);
             switch (type){
                 case 0: case 1: {
-                    bc = new org.wlpiaoyi.framework.lab.selenium.for12123.violate.test.BrowserCabgov(type);
+                    bc = new BrowserViolate(type);
                     bc.start();
                 }
                 break;
@@ -33,7 +34,7 @@ public class AppRun {
                 break;
                 case 100: {
                     {
-                        bc = new org.wlpiaoyi.framework.lab.selenium.for12123.violate.test.BrowserCabgov(0);
+                        bc = new BrowserViolate(0);
                         new Thread(() -> {
                             bc.start();
                         }).start();
@@ -52,7 +53,7 @@ public class AppRun {
                         throw new RuntimeException(e);
                     }
                     {
-                        bc = new org.wlpiaoyi.framework.lab.selenium.for12123.violate.test.BrowserCabgov(1);
+                        bc = new BrowserViolate(1);
                         new Thread(() -> {
                             bc.start();
                         }).start();

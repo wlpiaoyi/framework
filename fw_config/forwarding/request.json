@@ -1,6 +1,6 @@
 {
-  "host": "aig.portfoword.com:30010",
-  "host2": "192.168.100.107:30010",
+  "host1": "aig.portfoword.com:30010",
+  "host": "192.168.100.107:30010",
   "outputMode": "logs",
   "logEnabledDesc": [
     "outputMode = logs：输出日志（默认）。",

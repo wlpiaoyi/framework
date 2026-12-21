@@ -25,7 +25,7 @@ public class BrowserTesGabgov {
         for (int i = 0; i < 8; i++) {
             System.out.println(i);
         }
-        BrowserCabgov bc = new BrowserCabgov(1);
+        BrowserViolate bc = new BrowserViolate(1);
         bc.start();
     }
 

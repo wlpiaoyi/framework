@@ -117,6 +117,25 @@ public class Browser {
         }
     }
 
+    /** 读取布尔配置，支持 true/false 和 "true"/"false"，缺失或非法时返回 defaultValue */
+    public static boolean getAppConfigBoolean(String key, boolean defaultValue) {
+        Object raw = APP_CONFIG.get(key);
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        if (raw != null) {
+            String text = raw.toString().trim();
+            if ("true".equalsIgnoreCase(text)) {
+                return true;
+            }
+            if ("false".equalsIgnoreCase(text)) {
+                return false;
+            }
+            log.warn("Browser.getAppConfigBoolean. key:{} 非法值:{}，使用默认值:{}", key, raw, defaultValue);
+        }
+        return defaultValue;
+    }
+
     // ============ 实例变量 ============
 
     /** Selenium WebDriver 实例 */
@@ -1217,9 +1236,17 @@ public class Browser {
      */
     public void quit() {
         if (driver != null) {
-            try {
-                driver.close();
-            }catch (Exception e){}
+            // 先断开 DevTools 再 quit：若先 close() 掉最后一个窗口，Chrome 退出时 CDP WebSocket 会报 Connection reset
+            if (driver instanceof ChromeDriver chromeDriver) {
+                try {
+                    chromeDriver.maybeGetDevTools().ifPresent(devTools -> {
+                        devTools.clearListeners();
+                        devTools.disconnectSession();
+                    });
+                } catch (Exception e) {
+                    log.debug("Browser.quit. 断开 DevTools 失败", e);
+                }
+            }
             try {
                 driver.quit();
             }catch (Exception e){}
