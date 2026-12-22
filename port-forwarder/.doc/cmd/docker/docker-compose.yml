@@ -13,6 +13,10 @@ services:
     working_dir: /app
     # JVM 显式使用东八区，保证 Java 日志时间与容器时区一致。
     command: ["java", "-Duser.timezone=Asia/Shanghai", "-jar", "response.jar"]
+    # 容器根文件系统只读。JVM 仍要写临时文件，所以单独给 /tmp 一块可写内存盘。
+    read_only: true
+    tmpfs:
+      - /tmp
 
     ports:
       # 格式为「宿主机端口:容器端口」。右侧须与 response.json 的 port 一致。
@@ -48,3 +52,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # 容器根文件系统只读，日志目录单独挂成可写。错误日志在宿主机 .logs/response-error.log。
+      - type: bind
+        source: ./.logs
+        target: /app/.logs

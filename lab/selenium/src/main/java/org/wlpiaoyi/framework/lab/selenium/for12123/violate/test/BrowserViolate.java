@@ -34,8 +34,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
@@ -90,9 +88,13 @@ public class BrowserViolate extends BrowserBase {
                     try{
                         items.addAll(search(finalArg));
                         return true;
-                    }catch (Exception e){
-                        browser.refresh();
-                        return false;
+                    }catch (BusinessException e){
+                        if (e.getCode() == 404){
+                            browser.refresh();
+                            return false;
+                        }else{
+                            throw e;
+                        }
                     }
                 }, 5);
                 if (!searchRes){
@@ -152,7 +154,7 @@ public class BrowserViolate extends BrowserBase {
         if (Browser.getAppConfigBoolean("downloadVehicleExcel", true)) {
             File file = new File(CONFIG_PATH + "/机动车信息查询.xls");
             if (isCreatedToday(file)) {
-                log.info("BrowserViolate.start. 机动车信息查询文件今天已创建，跳过下载:{}", file.getAbsolutePath());
+                log.info("BrowserViolate.start. 机动车信息查询文件今天已更新，跳过下载:{}", file.getAbsolutePath());
             } else {
                 this.enterVehMicroAppAndDownload();
             }
@@ -256,18 +258,18 @@ public class BrowserViolate extends BrowserBase {
         return true;
     }
 
-    /** 文件存在且创建日期（本地时区）为今天 */
+    /** 文件存在且最后写入日期（本地时区）为今天。覆盖写入会保留创建时间，所以不用 creationTime */
     private static boolean isCreatedToday(File file) {
         if (!file.exists()) {
             return false;
         }
         try {
             BasicFileAttributes attrs = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
-            LocalDate createdDate = attrs.creationTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
-            log.info("BrowserViolate.isCreatedToday. file:{}, createdDate:{}", file.getAbsolutePath(), createdDate);
-            return LocalDate.now().equals(createdDate);
+            LocalDate modifiedDate = attrs.lastModifiedTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+            log.info("BrowserViolate.isCreatedToday. file:{}, modifiedDate:{}", file.getAbsolutePath(), modifiedDate);
+            return LocalDate.now().equals(modifiedDate);
         } catch (Exception e) {
-            log.warn("BrowserViolate.isCreatedToday. 读取文件创建时间失败:{}", file.getAbsolutePath(), e);
+            log.warn("BrowserViolate.isCreatedToday. 读取文件修改时间失败:{}", file.getAbsolutePath(), e);
             return false;
         }
     }
@@ -358,8 +360,6 @@ public class BrowserViolate extends BrowserBase {
         try {
             Files.createDirectories(target.getParent());
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-            // Windows 文件隧道会让同名替换的文件沿用旧的创建时间，isCreatedToday 依赖这个时间
-            Files.setAttribute(target, "creationTime", FileTime.from(Instant.now()));
         } catch (IOException e) {
             throw new BusinessException("移动机动车信息查询文件失败: " + source + " -> " + target, e);
         }
@@ -460,7 +460,7 @@ public class BrowserViolate extends BrowserBase {
                     }
                     if (dateRangeEl == null) {
                         log.warn("BrowserViolate.search.date. 未找到日期范围选择器");
-                        throw new BusinessException("未找到日期范围选择器");
+                        throw new BusinessException(404, "未找到日期范围选择器");
                     }
                     int searchMonthsBack = org.wlpiaoyi.framework.lab.selenium.Browser.getAppConfigInt("searchMonthsBack", 6);
                     LocalDate dateFrom = LocalDate.now().minusMonths(searchMonthsBack);

@@ -154,6 +154,7 @@ public class ForwardUtils {
         return MapUtils.getMap(CONFIG_MAP, "dict");
     }
 
+    /** {@code logs} 为 true。{@code dashboard} 和 {@code silent} 为 false，此时只保留错误日志。 */
     public static boolean isLogEnabled() {
         return outputMode == OutputMode.LOGS;
     }

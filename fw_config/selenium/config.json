@@ -1,5 +1,5 @@
 {
-  "randomBaseTimer": 5000,
+  "randomBaseTimer": 20000,
   "searchMonthsBack": 12,
   "refreshEvery": 2,
   "downloadVehicleExcel": false

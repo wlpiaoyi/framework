@@ -1,6 +1,6 @@
 # 在 Linux 上用 Docker Compose 启动 response
 
-这份配置只启动后端 `response`（Hub），容器用 Java 21 运行 `response.jar`，不启动 `request`。部署机需要 Docker Engine 和 Docker Compose 插件（`docker compose`），不需要安装宿主机 Java。
+这份配置只启动后端 `response`（Hub），容器用 Java 21 运行 `response.jar`，不启动 `request`。部署机需要 Docker Engine 和 Docker Compose 插件（`docker compose`），不需要安装宿主机 Java。当前 Compose 部署的安全问题见 [安全问题记录 §6](security-issues.md#6-docker-compose-部署-response)。
 
 ## 准备文件
 
@@ -17,6 +17,7 @@
 ├── .env
 ├── docker-compose.yml
 ├── response.jar
+├── .logs/
 └── fw_config/
     └── forwarding/
         ├── response.json
@@ -42,7 +43,7 @@ docker-compose up -d
 docker-compose logs -f response
 ```
 
-容器和 Java 日志均使用东八区（`Asia/Shanghai`，UTC+08:00）。更新 Compose 配置后重新执行 `docker-compose up -d`，可用 `docker-compose exec response date +%z` 确认容器输出 `+0800`。
+容器和 Java 日志均使用东八区（`Asia/Shanghai`，UTC+08:00）。`outputMode` 为 `logs` 时，同一份日志还会写到部署目录 `.logs/response-info.log`，ERROR 另写入 `.logs/response-error.log`。`silent` 不写 info 日志，ERROR 仍写入 `.logs/response-error.log`。更新 Compose 配置后重新执行 `docker-compose up -d`，可用 `docker-compose exec response date +%z` 确认容器输出 `+0800`。
 
 `docker-compose ps` 中的容器名为 `port-forwarder-response`，可在 `docker-compose.yml` 的 `container_name` 中修改。镜像仍是 `eclipse-temurin:21-jre`。服务名仍是 `response`，`docker-compose logs -f response` 不用改。
 
@@ -62,6 +63,40 @@ docker-compose top response
 ```
 
 `ps`、`top`、`logs` 后面跟的是服务名 `response`，不是容器名 `port-forwarder-response`。
+
+## 进入容器
+
+容器必须已经在运行。在部署目录执行：
+
+```sh
+# 进入 response 容器，工作目录是 /app
+docker-compose exec response bash
+```
+
+如果提示找不到 `bash`，改用：
+
+```sh
+docker-compose exec response sh
+```
+
+也可以按容器名进入：
+
+```sh
+docker exec -it port-forwarder-response bash
+```
+
+进入后可以查看容器内文件和进程，例如：
+
+```sh
+pwd
+ls -l /app
+ls -l /app/fw_config/forwarding
+ps -ef
+```
+
+输入 `exit` 或按 `Ctrl+D` 离开容器。这只结束当前 shell，不会停止 `response` 服务。
+
+容器根文件系统是只读的，`response.jar` 和 `fw_config` 也是只读挂载。容器里能写的位置只有 `/tmp` 和 `/app/.logs`。改配置、证书或 JAR 要在宿主机部署目录修改，然后按下面的重启说明处理。容器未启动时，`exec` 会失败，先执行 `docker-compose up -d`。
 
 ## 重启
 

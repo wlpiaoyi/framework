@@ -12,10 +12,17 @@
 ## 输出模式
 
 - `"outputMode": "logs"`（默认）：按 Logback 配置输出日志，不显示监控面板。
-- `"outputMode": "dashboard"`（仅 request）：关闭日志输出，显示控制台转发监控面板。
-- `"outputMode": "silent"`：关闭日志输出，也不显示监控面板。
+- `"outputMode": "dashboard"`（仅 request）：关闭正常日志，显示控制台转发监控面板；错误日志仍输出。
+- `"outputMode": "silent"`：关闭正常日志，也不显示监控面板；错误日志仍输出。
 
 未填写 `outputMode` 时默认使用 `logs`。旧字段 `logEnabled` 不再生效；原先设置为 `false` 的部署如需保持行为，请在 request 显式设置 `outputMode` 为 `dashboard`，在 response 设置为 `silent`。修改后重启对应进程。
+
+`logs` 模式下，日志同时输出到控制台，并写入进程工作目录的 `.logs`：
+
+- request：`.logs/request-info.log` 记录 INFO 及以上，`.logs/request-error.log` 只记录 ERROR。
+- response：`.logs/response-info.log` 记录 INFO 及以上，`.logs/response-error.log` 只记录 ERROR。
+
+日志按天滚动，保留 60 天。可用 JVM 参数 `-DLOG_PATH=目录` 改日志目录。`dashboard` 和 `silent` 不写 info 日志，ERROR 仍输出到控制台和对应的 error 日志。
 
 ## Hub 双向 TLS
 

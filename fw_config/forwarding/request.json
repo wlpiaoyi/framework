@@ -4,8 +4,8 @@
   "outputMode": "logs",
   "logEnabledDesc": [
     "outputMode = logs：输出日志（默认）。",
-    "outputMode = dashboard：关闭日志，显示转发监控面板。",
-    "outputMode = silent：不输出日志，也不显示面板。"
+    "outputMode = dashboard：关闭正常日志，显示转发监控面板；错误日志仍输出。",
+    "outputMode = silent：不输出正常日志，也不显示面板；错误日志仍输出。"
   ],
   "timeOut": 3600,
   "wireProtocol": "tls-v2",
