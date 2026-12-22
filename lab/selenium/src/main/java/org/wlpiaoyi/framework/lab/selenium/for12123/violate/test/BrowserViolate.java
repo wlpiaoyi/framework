@@ -165,7 +165,27 @@ public class BrowserViolate extends BrowserBase {
         WebElementUtils.pauseRandom();
         String[] allCarNos = ReaderUtils.loadString(CONFIG_PATH + "/12123违章车牌号.txt", null).split("\n");
         log.info("BrowserViolate.start prepare. allCarNos:{}", allCarNos);
-        String[] carNos = filterCarNosByVehicleExcel(allCarNos);
+        String[][] allArraies = filterCarNosByVehicleExcel(allCarNos);
+        String[] carNos = allArraies[0];
+        {
+            String[] unCarNos = allArraies.length > 1 ? allArraies[1] : new String[0];
+            String pathDateName = DateUtils.formatDate(new Date(), "YY年MM月dd日");
+            String fileTimeName = DateUtils.formatDate(new Date(), "HHmmss");
+            File dataPath = new File(DATA_PATH + "/" + pathDateName);
+            if(!dataPath.exists())
+                dataPath.mkdirs();
+            List<String> unCarNoList = Arrays.stream(unCarNos)
+                    .filter(ValueUtils::isNotBlank)
+                    .map(String::trim)
+                    .collect(Collectors.toList());
+            if (ValueUtils.isNotBlank(unCarNoList)) {
+                File outFile = new File(dataPath.getPath() + "/排除-确认无违章的机动车-" + fileTimeName + ".txt");
+                WriterUtils.overwrite(outFile, String.join("\n", unCarNoList).getBytes());
+                log.info("BrowserViolate.start. 排除车牌 {} 个，已写入:{}", unCarNoList.size(), outFile.getAbsolutePath());
+            } else {
+                log.info("BrowserViolate.start. 没有需要排除的车牌");
+            }
+        }
         List<Map<String, String>> itemsList = new ArrayList<>();
         List<String> errorCarNos = new ArrayList<>();
         List<String> noItemCarNos = new ArrayList<>();
@@ -433,7 +453,7 @@ public class BrowserViolate extends BrowserBase {
                     WebElementUtils.click(this.browser, dateContextEl);
                     WebElement dateRangeEl = null;
                     // 页面上可能残留隐藏的 el-date-range-picker，只取当前可见的那个
-                    for (int n = 0; n < 10 && dateRangeEl == null; n++) {
+                    for (int n = 0; n < 3 && dateRangeEl == null; n++) {
                         try {
                             Thread.sleep(200);
                         } catch (InterruptedException e) {
@@ -491,7 +511,8 @@ public class BrowserViolate extends BrowserBase {
                 }
             }
         }catch (Exception e){
-            throw new BusinessException(1000, "表单操作异常", e);
+            if (e instanceof BusinessException) throw e;
+            else throw new BusinessException(1000, "表单操作异常", e);
         }
 
         {
@@ -705,11 +726,11 @@ public class BrowserViolate extends BrowserBase {
      * 读取 机动车信息查询.xls 的「号牌号码」列，只保留同时出现在 allCarNos 里的车牌，保持 txt 中的顺序。
      * Excel 车牌带省份前缀（如 川ADW1986），txt 不带（如 ADW1986），比对时去掉前缀。
      */
-    private String[] filterCarNosByVehicleExcel(String[] allCarNos) {
+    private String[][] filterCarNosByVehicleExcel(String[] allCarNos) {
         File file = new File(CONFIG_PATH + "/机动车信息查询.xls");
         if (!isCreatedToday(file)) {
             log.info("BrowserViolate.filterCarNos. 机动车信息查询文件不存在或不是今天的，不做筛选，使用全部车牌:{}", allCarNos.length);
-            return allCarNos;
+            return new String[][]{allCarNos};
         }
         log.info("BrowserViolate.filterCarNos in. 读取机动车信息:{}", file.getAbsolutePath());
         Set<String> excelCarNos = new HashSet<>();
@@ -753,15 +774,18 @@ public class BrowserViolate extends BrowserBase {
         }
 
         Set<String> matched = new LinkedHashSet<>();
+        Set<String> unMatched = new LinkedHashSet<>();
         for (String raw : allCarNos) {
             String carNo = normalizeCarNo(raw);
             if (!carNo.isEmpty() && excelCarNos.contains(carNo)) {
                 matched.add(carNo);
+            }else{
+                unMatched.add(carNo);
             }
         }
         log.info("BrowserViolate.filterCarNos out. txt:{}, excel:{}, 交集:{}",
                 allCarNos.length, excelCarNos.size(), matched.size());
-        return matched.toArray(new String[0]);
+        return new String[][]{matched.toArray(new String[0]), unMatched.toArray(new String[0])};
     }
 
     /** 去掉空白和开头的省份汉字，统一大写 */
