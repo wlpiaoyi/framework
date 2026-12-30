@@ -67,6 +67,13 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # lanproxy 目录只读挂入，让深浅色背景图这类可选文件能进容器。下一步再把 clients 覆盖成可写。
+      - type: bind
+        source: ./fw_config/lanproxy/bg
+        target: /app/fw_config/lanproxy/bg
+        read_only: true
+        bind:
+          create_host_path: false
       # 客户端目录必须可写。管理台会在这里新增、修改、删除每个客户端的 JSON。
       - type: bind
         source: ./fw_config/lanproxy/clients

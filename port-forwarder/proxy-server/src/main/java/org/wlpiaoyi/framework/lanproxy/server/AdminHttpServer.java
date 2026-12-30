@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 登录成功后只把会话令牌放进 {@code HttpOnly} Cookie，响应体不回传该令牌。
  * 同一时刻只保留一个管理员会话；新登录会使旧会话失效。未登录业务接口返回 {@code 40100}。
  * 未登录访问 {@code /app.html}、{@code /client.html} 时重定向到登录页。静态路径拒绝 {@code ..}。未知接口包括已废弃的 {@code /config/update} 返回 {@code 40400}。
+ * 登录页也要加载背景，因此 {@code /background-img-dark}、{@code /background-img-light} 不校验会话；只输出启动时确认过的对应图片。
  */
 final class AdminHttpServer implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(AdminHttpServer.class);
@@ -59,15 +62,17 @@ final class AdminHttpServer implements AutoCloseable {
 
     private final ServerConfig.AdminConfig admin;
     private final AdminService service;
+    private final ServerConfig.AppearanceConfig appearance;
     private final String password;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicReference<String> sessionToken = new AtomicReference<>();
     private final SecureRandom random = new SecureRandom();
     private HttpServer server;
 
-    AdminHttpServer(ServerConfig.AdminConfig admin, AdminService service) {
+    AdminHttpServer(ServerConfig.AdminConfig admin, AdminService service, ServerConfig.AppearanceConfig appearance) {
         this.admin = admin;
         this.service = service;
+        this.appearance = appearance;
         String value = System.getenv(admin.passwordEnv());
         if (value == null || value.isEmpty()) {
             throw new IllegalStateException("Missing password environment variable: " + admin.passwordEnv());
@@ -207,6 +212,14 @@ final class AdminHttpServer implements AutoCloseable {
         if ("/".equals(path)) {
             path = "/index.html";
         }
+        if ("/background-img-dark".equals(path)) {
+            serveBackground(exchange, appearance.dark());
+            return;
+        }
+        if ("/background-img-light".equals(path)) {
+            serveBackground(exchange, appearance.light());
+            return;
+        }
         if (("/app.html".equals(path) || "/client.html".equals(path)) && !hasSession(exchange)) {
             exchange.getResponseHeaders().set("Location", "/");
             exchange.sendResponseHeaders(302, -1);
@@ -225,6 +238,9 @@ final class AdminHttpServer implements AutoCloseable {
             }
             body = in.readAllBytes();
         }
+        if (path.endsWith(".html")) {
+            body = injectAppearance(body);
+        }
         exchange.getResponseHeaders().set("Content-Type", contentType(path));
         exchange.getResponseHeaders().set("Cache-Control", "no-cache");
         exchange.sendResponseHeaders(200, body.length);
@@ -234,6 +250,52 @@ final class AdminHttpServer implements AutoCloseable {
         if (log.isDebugEnabled()) {
             log.debug("[lanproxy-server] admin-static path={} bytes={}", path, body.length);
         }
+    }
+
+    /**
+     * 输出启动时确认过的背景图。文件后来被删掉，或路径已不可读时返回 404，页面回退默认底。
+     */
+    private void serveBackground(HttpExchange exchange, ServerConfig.BackgroundImage image) throws IOException {
+        Path file = image == null ? null : image.file();
+        if (file == null || !Files.isRegularFile(file)) {
+            writePlain(exchange, 404, "text/plain; charset=utf-8", "not found");
+            return;
+        }
+        long size = Files.size(file);
+        if (size < 1 || size > ServerConfig.MAX_BACKGROUND_BYTES) {
+            writePlain(exchange, 404, "text/plain; charset=utf-8", "not found");
+            return;
+        }
+        byte[] body = Files.readAllBytes(file);
+        exchange.getResponseHeaders().set("Content-Type", image.contentType());
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    /**
+     * 把毛玻璃清晰度和背景开关写进页面头部，登录页和管理台首屏就能用上配置，不必等额外请求。
+     */
+    private byte[] injectAppearance(byte[] html) {
+        String text = new String(html, StandardCharsets.UTF_8);
+        int head = text.indexOf("</head>");
+        if (head < 0) return html;
+        StringBuilder snippet = new StringBuilder();
+        snippet.append("<script>");
+        snippet.append("document.documentElement.style.setProperty('--glass-blur','")
+                .append(appearance.glassBlurPx()).append("px');");
+        snippet.append("document.documentElement.style.setProperty('--backdrop-blur','")
+                .append(appearance.backdropBlurPx()).append("px');");
+        if (appearance.hasDarkBackground()) {
+            snippet.append("document.documentElement.setAttribute('data-background-dark','on');");
+        }
+        if (appearance.hasLightBackground()) {
+            snippet.append("document.documentElement.setAttribute('data-background-light','on');");
+        }
+        snippet.append("</script>\n");
+        return (text.substring(0, head) + snippet + text.substring(head)).getBytes(StandardCharsets.UTF_8);
     }
 
     /**

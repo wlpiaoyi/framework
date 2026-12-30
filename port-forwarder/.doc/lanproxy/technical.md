@@ -139,6 +139,9 @@ proxy-server/src/main/resources/web/
     "keyStorePasswordEnv": "LANPROXY_SERVER_KEYSTORE_PASSWORD",
     "handshakeTimeoutMillis": 5000
   },
+  "background-img-dark": "fw_config/lanproxy/bg/Dark.jpg",
+  "background-img-light": "fw_config/lanproxy/bg/Light.jpeg",
+  "glass-clarity": 42,
   "dataFile": "fw_config/lanproxy/clients",
   "maxConcurrentSessions": 128,
   "timeOut": 60
@@ -148,6 +151,8 @@ proxy-server/src/main/resources/web/
 - `port`：客户端控制连接和数据连接的唯一接入端口
 - 管理端口默认只绑 `127.0.0.1`。需要远程管理时再改 `admin.bindAddress`，并用防火墙限制来源
 - 管理员密码、密钥库密码只保存环境变量名
+- `background-img-dark`、`background-img-light` 可选。路径相对进程工作目录，且必须落在该目录内。对应主题下路径已配置并且图片文件存在时，登录页和管理台使用这张图作背景，卡片保持毛玻璃。深色模式用前者，浅色和普通模式用后者。支持 `jpg`、`jpeg`、`png`、`webp`、`gif`。某一主题的文件不存在时，该主题回退默认云母底
+- `glass-clarity` 可选，取值 `0`–`100`，默认 `42`。数值越大毛玻璃越清晰、模糊越小；`0` 最朦胧，`100` 几乎不模糊
 - `dataFile` 是目录，不是单个文件。目录里每个 JSON 对应一个客户端
 - 映射数据不写进 `server.json`
 - 客户端的新增、修改、删除，以及映射维护，只通过 Web 管理界面完成，结果写入 `dataFile` 目录下对应的客户端 JSON

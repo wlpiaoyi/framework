@@ -16,6 +16,26 @@ public final class ServerApp {
 
     private ServerApp() {}
 
+    /** 背景图配置了但文件不在时回退默认云母底，并留下可读日志。 */
+    private static void logAppearance(ServerConfig.AppearanceConfig appearance) {
+        logBackground("dark", appearance.dark());
+        logBackground("light", appearance.light());
+        log.info("[lanproxy-server] admin-glass glassClarity={} glassBlurPx={}",
+                appearance.glassClarity(), appearance.glassBlurPx());
+    }
+
+    private static void logBackground(String theme, ServerConfig.BackgroundImage image) {
+        if (image == null) {
+            log.info("[lanproxy-server] admin-background-off theme={}", theme);
+            return;
+        }
+        if (image.present()) {
+            log.info("[lanproxy-server] admin-background-ready theme={} path={}", theme, image.configuredPath());
+            return;
+        }
+        log.info("[lanproxy-server] admin-background-missing theme={} path={}", theme, image.configuredPath());
+    }
+
     public static void main(String[] args) {
         ClientAcceptServer acceptServer = null;
         MappingPortManager mappingPorts = null;
@@ -34,11 +54,12 @@ public final class ServerApp {
             mappingPorts.start(loadedClients);
             acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts, quota);
             AdminService adminService = new AdminService(clients, registry, mappingPorts, metrics);
-            adminServer = new AdminHttpServer(config.admin(), adminService);
+            adminServer = new AdminHttpServer(config.admin(), adminService, config.appearance());
             log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} admin={}:{} maxConcurrentSessions={} timeOut={}",
                     config.bindAddress(), config.port(), config.dataFile(), loadedClients.size(),
                     config.admin().bindAddress(), config.admin().port(),
                     config.maxConcurrentSessions(), config.timeOut());
+            logAppearance(config.appearance());
             for (ClientRecord client : loadedClients) {
                 log.info("[lanproxy-server] client-config clientId={} mappings={}",
                         client.clientId(), client.mappings().size());

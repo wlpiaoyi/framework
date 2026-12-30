@@ -12,6 +12,9 @@
     "keyStorePasswordEnv": "LANPROXY_SERVER_KEYSTORE_PASSWORD",
     "handshakeTimeoutMillis": 5000
   },
+  "background-img-dark": "fw_config/lanproxy/bg/Dark.jpg",
+  "background-img-light": "fw_config/lanproxy/bg/Light.jpeg",
+  "glass-clarity": 42,
   "dataFile": "fw_config/lanproxy/clients",
   "maxConcurrentSessions": 128,
   "timeOut": 60
