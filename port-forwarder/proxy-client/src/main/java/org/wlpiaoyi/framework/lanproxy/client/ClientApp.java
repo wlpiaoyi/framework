@@ -26,8 +26,10 @@ public final class ClientApp {
             Path configPath = args.length > 0 ? Path.of(args[0]) : ClientConfig.DEFAULT_PATH;
             ClientConfig config = ClientConfig.load(configPath);
             ClientTls tls = ClientTls.load(config.tls());
-            log.info("[lanproxy-client] loaded clientId={} server={}:{} trustStore={}",
-                    config.clientId(), config.serverHost(), config.serverPort(), config.tls().trustStore());
+            OutboundQuota quota = new OutboundQuota(config.maxOutboundSockets());
+            log.info("[lanproxy-client] loaded clientId={} server={}:{} trustStore={} maxOutboundSockets={}",
+                    config.clientId(), config.serverHost(), config.serverPort(),
+                    config.tls().trustStore(), config.maxOutboundSockets());
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("[lanproxy-client] shutdown-start clientId={}", config.clientId());
                 running.set(false);
@@ -39,7 +41,7 @@ public final class ClientApp {
             }, "lanproxy-client-shutdown"));
             ReconnectPolicy policy = new ReconnectPolicy();
             while (running.get()) {
-                ControlClient control = new ControlClient(config, tls);
+                ControlClient control = new ControlClient(config, tls, quota);
                 current.set(control);
                 try {
                     control.connectAndAuthenticate();

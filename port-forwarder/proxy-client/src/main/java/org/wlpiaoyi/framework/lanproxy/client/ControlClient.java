@@ -26,15 +26,17 @@ final class ControlClient implements AutoCloseable {
 
     private final ClientConfig config;
     private final ClientTls tls;
+    private final OutboundQuota quota;
     private final AtomicLong serial = new AtomicLong();
     private final Object writeLock = new Object();
     private final ConcurrentHashMap<String, DataSession> sessions = new ConcurrentHashMap<>();
     private volatile SSLSocket socket;
     private volatile IdleKeepAlive keepAlive;
 
-    ControlClient(ClientConfig config, ClientTls tls) {
+    ControlClient(ClientConfig config, ClientTls tls, OutboundQuota quota) {
         this.config = config;
         this.tls = tls;
+        this.quota = quota;
     }
 
     /**
@@ -127,7 +129,7 @@ final class ControlClient implements AutoCloseable {
             ConnectTarget target = ConnectTarget.decode(payload);
             log.info("[lanproxy-client] connect-received sessionId={} lanHost={} lanPort={}",
                     sessionId, target.lanHost(), target.lanPort());
-            session = new DataSession(sessionId, config, tls, target.lanHost(), target.lanPort());
+            session = new DataSession(sessionId, config, tls, quota, target.lanHost(), target.lanPort());
             sessions.put(sessionId, session);
             session.open();
             session.startLanPump();

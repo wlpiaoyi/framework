@@ -107,15 +107,22 @@
     setError("");
     state.clients = await LanproxyApi.request("/client/list", {});
     renderList();
-    if (state.currentClientId) {
-      await openClient(state.currentClientId);
+  }
+
+  /** 映射增删改之后：列表页刷新列表，客户端页刷新当前详情。 */
+  async function reloadAfterChange() {
+    if (document.getElementById("client-table")) {
+      await refresh();
+      return;
+    }
+    if (global.LanproxyClientPage) {
+      await global.LanproxyClientPage.reload();
     }
   }
 
-  async function openClient(clientId) {
-    state.currentClientId = clientId;
-    const detail = await LanproxyApi.request("/client/detail", { clientId: clientId });
-    LanproxyMappings.render(detail);
+  /** 打开独立客户端页，列表页不再在下方展开详情。 */
+  function openClient(clientId) {
+    location.href = "/client.html?clientId=" + encodeURIComponent(clientId);
   }
 
   function showCreate() {
@@ -197,11 +204,6 @@
     if (!confirm(t("confirmDeleteClient"))) return;
     try {
       await LanproxyApi.request("/client/delete", { clientId: clientId });
-      if (state.currentClientId === clientId) {
-        state.currentClientId = null;
-        document.getElementById("client-detail").classList.add("hidden");
-        document.getElementById("client-detail").innerHTML = "";
-      }
       await refresh();
     } catch (error) {
       setError(error.message);
@@ -209,29 +211,31 @@
   }
 
   function bind() {
-    document.getElementById("refresh-clients").addEventListener("click", function () {
+    const refreshButton = document.getElementById("refresh-clients");
+    const createButton = document.getElementById("show-create-client");
+    const table = document.getElementById("client-table");
+    if (!refreshButton || !createButton || !table) return;
+    refreshButton.addEventListener("click", function () {
       refresh().catch(function (error) { setError(error.message); });
     });
-    document.getElementById("show-create-client").addEventListener("click", showCreate);
-    document.getElementById("client-table").addEventListener("click", function (event) {
+    createButton.addEventListener("click", showCreate);
+    table.addEventListener("click", function (event) {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
-      if (target.dataset.open) openClient(target.dataset.open).catch(function (error) { setError(error.message); });
+      if (target.dataset.open) openClient(target.dataset.open);
       if (target.dataset.rename) showRename(target.dataset.rename);
       if (target.dataset.reissue) reissue(target.dataset.reissue);
       if (target.dataset.delete) remove(target.dataset.delete);
     });
     document.addEventListener("lanproxy:lang", function () {
       renderList();
-      if (state.currentClientId) {
-        openClient(state.currentClientId).catch(function (error) { setError(error.message); });
-      }
     });
   }
 
   global.LanproxyClients = {
     bind: bind,
     refresh: refresh,
+    reloadAfterChange: reloadAfterChange,
     openClient: openClient,
     currentClientId: function () { return state.currentClientId; },
     setError: setError,

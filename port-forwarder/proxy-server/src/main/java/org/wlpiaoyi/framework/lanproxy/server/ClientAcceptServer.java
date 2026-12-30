@@ -38,6 +38,7 @@ final class ClientAcceptServer implements AutoCloseable {
     private final ClientStore clients;
     private final ControlRegistry registry;
     private final MappingPortManager mappings;
+    private final SessionQuota quota;
     private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
     /** 握手超时后关闭对应 socket，避免单次读超时管不住整个握手过程。 */
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1,
@@ -46,12 +47,13 @@ final class ClientAcceptServer implements AutoCloseable {
     private volatile boolean closed;
 
     ClientAcceptServer(ServerConfig config, ServerTls tls, ClientStore clients,
-                       ControlRegistry registry, MappingPortManager mappings) {
+                       ControlRegistry registry, MappingPortManager mappings, SessionQuota quota) {
         this.config = config;
         this.tls = tls;
         this.clients = clients;
         this.registry = registry;
         this.mappings = mappings;
+        this.quota = quota;
         deadlines.setRemoveOnCancelPolicy(true);
     }
 
@@ -72,7 +74,25 @@ final class ClientAcceptServer implements AutoCloseable {
         try {
             while (!closed && serverSocket != null && !serverSocket.isClosed()) {
                 SSLSocket socket = (SSLSocket) serverSocket.accept();
-                io.execute(() -> handle(socket));
+                if (!quota.tryAcquire()) {
+                    log.warn("[lanproxy-server] quota-exceeded kind=tls-accept peer={} used={} max={} rejected={}",
+                            socket.getRemoteSocketAddress(), quota.used(), quota.max(), quota.rejected());
+                    closeQuietly(socket);
+                    continue;
+                }
+                try {
+                    io.execute(() -> {
+                        try {
+                            handle(socket);
+                        } finally {
+                            quota.release();
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    quota.release();
+                    closeQuietly(socket);
+                    throw e;
+                }
             }
         } catch (IOException e) {
             if (!closed) {

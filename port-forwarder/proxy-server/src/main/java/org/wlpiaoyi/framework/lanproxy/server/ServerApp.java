@@ -9,7 +9,7 @@ import java.nio.file.Path;
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
  * 扫描 {@code dataFile} 目录并按每个客户端一份 JSON 启动映射端口，再启动本机管理 HTTP。
- * 阶段 7 同时提供管理 HTTP 接口和本机 HTML 管理台。
+ * 阶段 8 启用连接配额，并在启动失败时给出可读原因。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);
@@ -28,10 +28,11 @@ public final class ServerApp {
             ClientStore clients = new ClientStore(Path.of(config.dataFile()).toAbsolutePath().normalize());
             ControlRegistry registry = new ControlRegistry();
             PortMetrics metrics = new PortMetrics();
-            mappingPorts = new MappingPortManager(config, registry, metrics);
+            SessionQuota quota = new SessionQuota(config.maxConcurrentSessions());
+            mappingPorts = new MappingPortManager(config, registry, metrics, quota);
             var loadedClients = clients.loadAll();
             mappingPorts.start(loadedClients);
-            acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts);
+            acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts, quota);
             AdminService adminService = new AdminService(clients, registry, mappingPorts, metrics);
             adminServer = new AdminHttpServer(config.admin(), adminService);
             log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} admin={}:{} maxConcurrentSessions={} timeOut={}",

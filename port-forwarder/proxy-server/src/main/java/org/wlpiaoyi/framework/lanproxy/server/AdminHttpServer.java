@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 本机管理 HTTP。{@code GET} 返回 {@code web/} 下的登录页、管理台和静态资源；业务接口全部是 {@code POST} + JSON。
  * 登录成功后只把会话令牌放进 {@code HttpOnly} Cookie，响应体不回传该令牌。
  * 同一时刻只保留一个管理员会话；新登录会使旧会话失效。未登录业务接口返回 {@code 40100}。
- * 未登录访问 {@code /app.html} 时重定向到登录页。静态路径拒绝 {@code ..}。未知接口包括已废弃的 {@code /config/update} 返回 {@code 40400}。
+ * 未登录访问 {@code /app.html}、{@code /client.html} 时重定向到登录页。静态路径拒绝 {@code ..}。未知接口包括已废弃的 {@code /config/update} 返回 {@code 40400}。
  */
 final class AdminHttpServer implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(AdminHttpServer.class);
@@ -41,12 +41,14 @@ final class AdminHttpServer implements AutoCloseable {
     private static final Set<String> STATIC_FILES = Set.of(
             "/index.html",
             "/app.html",
+            "/client.html",
             "/css/app.css",
             "/js/api.js",
             "/js/i18n.js",
             "/js/login.js",
             "/js/app.js",
             "/js/clients.js",
+            "/js/client.js",
             "/js/mappings.js",
             "/js/metrics.js",
             "/i18n/zh-CN.json",
@@ -192,7 +194,7 @@ final class AdminHttpServer implements AutoCloseable {
 
     /**
      * 输出登录页、管理台和静态资源。根路径返回登录页。
-     * {@code /app.html} 未登录时重定向到 {@code /}。路径含 {@code ..} 或不在白名单中时返回 404。
+     * {@code /app.html}、{@code /client.html} 未登录时重定向到 {@code /}。路径含 {@code ..} 或不在白名单中时返回 404。
      */
     private void serveStatic(HttpExchange exchange, String rawPath) throws IOException {
         String path = normalizeStaticPath(rawPath);
@@ -203,7 +205,7 @@ final class AdminHttpServer implements AutoCloseable {
         if ("/".equals(path)) {
             path = "/index.html";
         }
-        if ("/app.html".equals(path) && !hasSession(exchange)) {
+        if (("/app.html".equals(path) || "/client.html".equals(path)) && !hasSession(exchange)) {
             exchange.getResponseHeaders().set("Location", "/");
             exchange.sendResponseHeaders(302, -1);
             return;

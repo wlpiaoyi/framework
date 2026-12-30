@@ -78,6 +78,7 @@ port-forwarder/
 proxy-server/src/main/resources/web/
   index.html
   app.html
+  client.html
   css/app.css
   js/*.js
   i18n/zh-CN.json
@@ -159,6 +160,7 @@ proxy-server/src/main/resources/web/
   "token": "由管理台发放的连接令牌",
   "serverHost": "proxy.example.com",
   "serverPort": 4900,
+  "maxOutboundSockets": 128,
   "tls": {
     "trustStore": "fw_config/lanproxy/tls/client-trust.p12",
     "trustStorePasswordEnv": "LANPROXY_CLIENT_TRUSTSTORE_PASSWORD",
@@ -168,7 +170,7 @@ proxy-server/src/main/resources/web/
 }
 ```
 
-`client.json` 只保留接入服务器所需的 `clientId`、token、服务器地址和校验服务器证书用的信任库。这里不出现映射端口、内网主机或内网端口。token 由管理台发放后，由部署人员写入该客户端配置。
+`client.json` 只保留接入服务器所需的 `clientId`、token、服务器地址和校验服务器证书用的信任库。这里不出现映射端口、内网主机或内网端口。token 由管理台发放后，由部署人员写入该客户端配置。`maxOutboundSockets` 可选，默认 128，限制到内网目标和数据连接的出站数量。
 
 映射规则：
 
@@ -500,6 +502,7 @@ proxy-client
 - `GET` 返回 `web/` 下静态文件
 - `/` 返回登录页 `index.html`
 - `/app.html` 为登录后的管理台
+- `/client.html?clientId=` 为单个客户端页面，列表里点「打开」进入该页
 - 管理接口使用 `POST` + JSON
 
 接口的类型、路径、参数和返回值以 [管理接口](admin-api.md) 为准。要点如下：
@@ -517,6 +520,7 @@ proxy-client
 
 - `index.html`：登录表单
 - `app.html`：左侧导航 + 右侧内容区
+- `client.html`：单个客户端的映射维护页
 - `js/api.js`：`fetch` 调用上述接口，统一处理 `40100`
 - `js/i18n.js`：按 `navigator.language` 加载 `zh-CN` 或 `en`，默认英文
 - `js/clients.js`、`js/mappings.js`、`js/metrics.js`：列表与表单

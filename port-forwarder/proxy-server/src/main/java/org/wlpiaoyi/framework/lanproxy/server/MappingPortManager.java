@@ -30,16 +30,18 @@ final class MappingPortManager implements AutoCloseable {
     private final ServerConfig config;
     private final ControlRegistry registry;
     private final PortMetrics metrics;
+    private final SessionQuota quota;
     private final Map<Integer, Mapping> mappings = new ConcurrentHashMap<>();
     private final Map<String, UserSession> sessions = new ConcurrentHashMap<>();
     private final Map<Integer, ServerSocket> listeners = new ConcurrentHashMap<>();
     private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
     private volatile boolean closed;
 
-    MappingPortManager(ServerConfig config, ControlRegistry registry, PortMetrics metrics) {
+    MappingPortManager(ServerConfig config, ControlRegistry registry, PortMetrics metrics, SessionQuota quota) {
         this.config = config;
         this.registry = registry;
         this.metrics = metrics;
+        this.quota = quota;
     }
 
     /**
@@ -193,7 +195,25 @@ final class MappingPortManager implements AutoCloseable {
         try {
             while (!closed && !listener.isClosed()) {
                 Socket user = listener.accept();
-                io.execute(() -> handleUser(user, inetPort));
+                if (!quota.tryAcquire()) {
+                    log.warn("[lanproxy-server] quota-exceeded kind=user-accept inetPort={} peer={} used={} max={} rejected={}",
+                            inetPort, user.getRemoteSocketAddress(), quota.used(), quota.max(), quota.rejected());
+                    closeQuietly(user);
+                    continue;
+                }
+                try {
+                    io.execute(() -> {
+                        try {
+                            handleUser(user, inetPort);
+                        } finally {
+                            quota.release();
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    quota.release();
+                    closeQuietly(user);
+                    throw e;
+                }
             }
         } catch (IOException e) {
             if (!closed && !listener.isClosed()) {

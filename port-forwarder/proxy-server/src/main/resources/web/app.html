@@ -19,8 +19,9 @@
           <h1 data-i18n="appTitle">lanproxy Admin</h1>
           <p class="muted" id="current-view-label" data-i18n="clients">Clients</p>
         </div>
-        <div class="row">
-          <label>
+        <!-- 顶栏右侧工具区：语言和退出保持同一行，避免被表单 label/select 样式撑乱。 -->
+        <div class="toolbar">
+          <label class="toolbar-lang" for="lang-select">
             <span data-i18n="language">Language</span>
             <select id="lang-select">
               <option value="zh-CN">中文</option>
@@ -43,7 +44,6 @@
           </div>
           <div id="client-table"></div>
         </div>
-        <div class="panel hidden" id="client-detail"></div>
       </section>
 
       <section id="view-metrics" class="hidden">

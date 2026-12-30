@@ -99,7 +99,7 @@
           lanPort: form.lanPort
         });
         LanproxyClients.closeDialog();
-        await LanproxyClients.refresh();
+        await LanproxyClients.reloadAfterChange();
       } catch (error) {
         document.getElementById("dialog-error").textContent = error.message;
       }
@@ -127,7 +127,7 @@
           lanPort: form.lanPort
         });
         LanproxyClients.closeDialog();
-        await LanproxyClients.refresh();
+        await LanproxyClients.reloadAfterChange();
       } catch (error) {
         document.getElementById("dialog-error").textContent = error.message;
       }
@@ -138,7 +138,7 @@
     if (!confirm(t("confirmDeleteMapping"))) return;
     try {
       await LanproxyApi.request("/mapping/delete", { clientId: clientId, inetPort: inetPort });
-      await LanproxyClients.refresh();
+      await LanproxyClients.reloadAfterChange();
     } catch (error) {
       LanproxyClients.setError(error.message);
     }

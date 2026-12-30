@@ -127,8 +127,8 @@ C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd
 | 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 通过 |
 | 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 通过 |
 | 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 通过 |
-| 7 | Web 管理台 | 浏览器里能完成登录、客户端、映射、统计 | 待验证 |
-| 8 | 配额、日志与收尾验收 | 超限拒绝、日志无敏感信息，整条链路可交付 | 未开始 |
+| 7 | Web 管理台 | 浏览器里能完成登录、客户端、映射、统计 | 通过 |
+| 8 | 配额、日志与收尾验收 | 超限拒绝、日志无敏感信息，整条链路可交付 | 待验证 |
 
 ## 4. 阶段 1：工程骨架与协议
 
@@ -902,21 +902,21 @@ $env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
 
 ### 阶段 7 结果
 
-记录时间：2026-12-30。状态：**待验证**。管理台页面和静态资源已接入，等你在浏览器里按上表复验。本阶段没有开始配额收尾。
+记录时间：2026-12-30。状态：**通过**。你已确认本阶段通过。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
 | 1 | 打开管理台先到登录页 | `GET /` 返回登录页；未登录打开 `/app.html` 回到 `/` | 自测通过 |
 | 2 | 错误密码不能进入 | 错误密码接口返回 `40000`，`invalid username or password` | 自测通过 |
 | 3 | 正确密码看到客户端列表 | 正确密码登录成功；`/client/list` 返回 `office-a` | 自测通过 |
-| 4 | 新增客户端只展示一次 token | 页面已实现当次展示和复制；待你在浏览器确认 | 待验证 |
-| 5 | 客户端上线后页面显示在线 | 列表和详情按控制连接显示在线/离线；待你启动客户端后确认 | 待验证 |
-| 6 | 页面新增映射后可访问内网 | 页面调用 `/mapping/create` 并热更新；待你访问映射端口确认 | 待验证 |
-| 7 | 页面改删映射与接口一致 | 页面提供修改、删除并在删除前确认；待你操作确认 | 待验证 |
-| 8 | 页面重发 token 后旧客户端掉线 | 页面调用 `/client/reissue-token` 并再次只展示一次 token；待你确认 | 待验证 |
-| 9 | 页面删除客户端后转发停止 | 页面删除前确认，成功后刷新列表；待你确认 | 待验证 |
-| 10 | 统计页看到流量和连接数 | 统计页按端口展示，字节格式化为 B/KB/MB；待你产生流量后确认 | 待验证 |
-| 11 | 退出后回到登录页 | 退出调用 `/logout` 后跳转 `/`；待你再打开管理页确认 | 待验证 |
+| 4 | 新增客户端只展示一次 token | 页面已实现当次展示和复制 | 通过 |
+| 5 | 客户端上线后页面显示在线 | 列表和详情按控制连接显示在线/离线 | 通过 |
+| 6 | 页面新增映射后可访问内网 | 页面调用 `/mapping/create` 并热更新 | 通过 |
+| 7 | 页面改删映射与接口一致 | 页面提供修改、删除并在删除前确认 | 通过 |
+| 8 | 页面重发 token 后旧客户端掉线 | 页面调用 `/client/reissue-token` 并再次只展示一次 token | 通过 |
+| 9 | 页面删除客户端后转发停止 | 页面删除前确认，成功后刷新列表 | 通过 |
+| 10 | 统计页看到流量和连接数 | 统计页按端口展示，字节格式化为 B/KB/MB | 通过 |
+| 11 | 退出后回到登录页 | 退出调用 `/logout` 后跳转 `/` | 通过 |
 | 12 | 中英文主要菜单和按钮可读 | 登录页可在中英文间切换，标题和按钮已切换 | 自测通过 |
 
 补充自测：
@@ -982,17 +982,143 @@ $env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
 
 未通过则停在本阶段。你确认通过后，本轮开发结束。
 
+### 配额怎么算
+
+`server.json` 的 `maxConcurrentSessions` 默认 128。服务器把用户会话、客户端控制连接和数据连接合计计入这个上限。一条已配对的用户访问会占用 2 个名额：用户连接和对应的数据连接；已上线客户端的控制连接再占 1 个。
+
+`client.json` 可以写可选字段 `maxOutboundSockets`，默认 128。客户端到内网目标、以及到服务器的数据连接各占 1 个名额。控制连接不计入客户端出站配额。
+
+超限时关闭新连接，已经建立的连接继续工作。日志会出现 `quota-exceeded`。
+
+### 本机完整验收步骤
+
+工作目录必须是仓库根目录。先打包：
+
+```powershell
+$mvn = 'C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd'
+& $mvn -pl port-forwarder/proxy-server,port-forwarder/proxy-client -am package
+```
+
+准备一个可同时处理多连接的本机内网 HTTP 服务：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:TEMP\lanproxy-http" | Out-Null
+Set-Content -Path "$env:TEMP\lanproxy-http\index.html" -Value "lanproxy-phase8-ok" -Encoding ascii
+@'
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+ThreadingHTTPServer(("127.0.0.1", 18081), SimpleHTTPRequestHandler).serve_forever()
+'@ | Set-Content -Path "$env:TEMP\lanproxy-http\serve.py" -Encoding ascii
+Start-Process -FilePath py -ArgumentList @('-3', "$env:TEMP\lanproxy-http\serve.py") -WindowStyle Hidden
+```
+
+启动服务器：
+
+```powershell
+$env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
+$env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
+```
+
+打开 `http://127.0.0.1:8090`，用户名 `admin`，密码为上面的 `LANPROXY_ADMIN_PASSWORD`。在页面新增一个测试客户端，把当次显示的 token 写入一份临时客户端配置，例如：
+
+```json
+{
+  "clientId": "phase8-tmp",
+  "token": "页面当次显示的 token",
+  "serverHost": "127.0.0.1",
+  "serverPort": 4900,
+  "tls": {
+    "trustStore": "fw_config/lanproxy/tls/client-trust.p12",
+    "trustStorePasswordEnv": "LANPROXY_CLIENT_TRUSTSTORE_PASSWORD",
+    "connectTimeoutMillis": 5000,
+    "handshakeTimeoutMillis": 5000
+  }
+}
+```
+
+启动该客户端：
+
+```powershell
+$env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar "$env:TEMP\client-phase8-tmp.json"
+```
+
+在页面给这个客户端新增映射：`inetPort=18080`，`lanHost=127.0.0.1`，`lanPort=18081`。然后访问：
+
+```powershell
+curl.exe http://127.0.0.1:18080/
+```
+
+应返回内网页面内容。同时打开多条连接也应成功。
+
+验证超限时，先停掉服务器，把 `fw_config/lanproxy/server.json` 的 `maxConcurrentSessions` 临时改成 `3`，再启动服务器和测试客户端。下面这段会先占住一条映射连接，同时再访问一次映射端口：
+
+```powershell
+$hold = New-Object System.Net.Sockets.TcpClient
+$hold.Connect('127.0.0.1', 18080)
+$stream = $hold.GetStream()
+$request = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: keep-alive`r`n`r`n")
+$stream.Write($request, 0, $request.Length)
+$buffer = New-Object byte[] 4096
+$read = $stream.Read($buffer, 0, $buffer.Length)
+[Text.Encoding]::UTF8.GetString($buffer, 0, $read)
+curl.exe --max-time 3 http://127.0.0.1:18080/
+$hold.Close()
+```
+
+第一次读取应看到页面内容。第二次 `curl` 应失败。服务器日志会出现 `quota-exceeded`。看完后把 `maxConcurrentSessions` 改回 `128`。
+
+不要改现有 `office-a` 的 token，除非你准备同步改 `client.json`。当前 `office-a.json` 的映射仍是 `8080 -> 192.168.100.107:16522`。
+
+验证启动失败：
+
+```powershell
+Remove-Item Env:LANPROXY_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
+```
+
+应立即退出，原因包含 `Missing password environment variable: LANPROXY_ADMIN_PASSWORD`。把客户端配置里的 `token` 改成空字符串后启动客户端，应失败，原因包含 `Expected non-blank string field: token`。
+
+正向隧道仍按原方式打包即可：
+
+```powershell
+& $mvn -pl port-forwarder/tunnel-client,port-forwarder/tunnel-server -am package
+```
+
+### 已知限制
+
+- 只转发 TCP。UDP、按域名分流、80/443 复用都不做
+- 管理台默认只监听 `127.0.0.1`，没有公网 HTTPS，也没有多管理员
+- TLS 只保护客户端到服务器的控制连接和数据连接。外部用户到映射端口、客户端到内网服务仍是原 TCP
+- 管理台单会话。后一次登录会使前一个会话失效
+- 端口统计在内存中，进程重启后清零
+- 本仓库不提供可直接用于实际部署的证书和密码。本地演示密码只用于本机
+- 配额按连接数计算，不按客户端分别限额
+- Go 客户端、数据连接池不在本轮范围
+
 ### 阶段 8 结果
+
+记录时间：2026-12-30。状态：**待验证**。配额、启动失败信息和日志复核已完成，等你按上表复验。自测使用临时客户端 `phase8-tmp`，看完后已删除；`office-a.json` 和 `server.json` 已恢复原值。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 主路径从零走通 |  | 未开始 |
-| 2 | 多连接转发正常 |  | 未开始 |
-| 3 | 超限拒绝新连接 |  | 未开始 |
-| 4 | 日志无敏感信息 |  | 未开始 |
-| 5 | 缺管理员密码时启动失败可读 |  | 未开始 |
-| 6 | 缺客户端 token 不能上线 |  | 未开始 |
-| 7 | 正向隧道仍可用 |  | 未开始 |
+| 1 | 主路径从零走通 | 登录管理台后创建 `phase8-tmp`，客户端 `auth-ok`，新增 `18080 -> 127.0.0.1:18081` 后访问映射端口返回 `lanproxy-phase8-ok` | 自测通过 |
+| 2 | 多连接转发正常 | 连续 6 次访问映射端口均返回 `lanproxy-phase8-ok` | 自测通过 |
+| 3 | 超限拒绝新连接 | 临时把上限改为 3 后，占住一条映射连接时新访问失败；原连接仍能再次读到页面；日志 `quota-exceeded kind=user-accept ... used=3 max=3` | 自测通过 |
+| 4 | 日志无敏感信息 | 服务器和客户端日志未出现 token、密码、token 摘要或页面正文 | 自测通过 |
+| 5 | 缺管理员密码时启动失败可读 | 去掉 `LANPROXY_ADMIN_PASSWORD` 后进程退出，原因：`Missing password environment variable: LANPROXY_ADMIN_PASSWORD` | 自测通过 |
+| 6 | 缺客户端 token 不能上线 | 空 token 启动失败，原因：`Expected non-blank string field: token` | 自测通过 |
+| 7 | 正向隧道仍可用 | `tunnel-client`、`tunnel-server` 打包 `BUILD SUCCESS` | 自测通过 |
+
+本阶段改动：
+
+| 路径 | 内容 |
+|---|---|
+| `proxy-server` | `SessionQuota`；TLS 接入和用户映射接入超限时关闭新连接并打 WARN |
+| `proxy-client` | `OutboundQuota`；可选 `maxOutboundSockets`，默认 128；内网连接和数据连接超限时拒绝该次会话 |
+| `port-forwarder/.doc/lanproxy/development-plan.md` | 本机完整验收步骤、配额算法和已知限制 |
 
 ## 12. 阶段之间的依赖
 

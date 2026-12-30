@@ -21,6 +21,9 @@
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
     LanproxyClients.bind();
     LanproxyMetrics.bind();
+    if (new URLSearchParams(location.search).get("view") === "metrics") {
+      showView("metrics");
+    }
     document.querySelectorAll(".sidebar button").forEach(function (button) {
       button.addEventListener("click", function () { showView(button.dataset.view); });
     });

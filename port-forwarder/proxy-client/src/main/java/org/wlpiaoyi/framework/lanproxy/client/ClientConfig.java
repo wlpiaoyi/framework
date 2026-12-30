@@ -19,6 +19,7 @@ public record ClientConfig(
         String token,
         String serverHost,
         int serverPort,
+        int maxOutboundSockets,
         TlsConfig tls
 ) {
     public static final Path DEFAULT_PATH = Path.of("fw_config/lanproxy/client.json");
@@ -56,6 +57,7 @@ public record ClientConfig(
         String token = requiredString(root, "token");
         String serverHost = requiredString(root, "serverHost");
         int serverPort = requiredPort(root.get("serverPort"), "serverPort");
+        int maxOutboundSockets = optionalPositive(root.get("maxOutboundSockets"), 128, "maxOutboundSockets");
         TlsConfig tls = loadTls(requireObject(root, "tls"));
         if (root.containsKey("mappings") || root.containsKey("dict")) {
             throw new IOException("Client config must not contain mapping tables");
@@ -63,7 +65,7 @@ public record ClientConfig(
         if (!Files.isRegularFile(Path.of(tls.trustStore()))) {
             throw new IOException("Missing TLS trust store: " + tls.trustStore());
         }
-        return new ClientConfig(clientId, token, serverHost, serverPort, tls);
+        return new ClientConfig(clientId, token, serverHost, serverPort, maxOutboundSockets, tls);
     }
 
     private static TlsConfig loadTls(Map<?, ?> tls) throws IOException {

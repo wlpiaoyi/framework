@@ -30,8 +30,11 @@ final class DataSession {
     private final String sessionId;
     private final ClientConfig config;
     private final ClientTls tls;
+    private final OutboundQuota quota;
     private final String lanHost;
     private final int lanPort;
+    private boolean lanQuotaHeld;
+    private boolean dataQuotaHeld;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicLong serial = new AtomicLong();
     private final Object dataWriteLock = new Object();
@@ -40,10 +43,11 @@ final class DataSession {
     private volatile SSLSocket dataSocket;
     private volatile IdleKeepAlive keepAlive;
 
-    DataSession(String sessionId, ClientConfig config, ClientTls tls, String lanHost, int lanPort) {
+    DataSession(String sessionId, ClientConfig config, ClientTls tls, OutboundQuota quota, String lanHost, int lanPort) {
         this.sessionId = sessionId;
         this.config = config;
         this.tls = tls;
+        this.quota = quota;
         this.lanHost = lanHost;
         this.lanPort = lanPort;
     }
@@ -57,11 +61,23 @@ final class DataSession {
      *
      * @throws IOException 内网不可达，或数据连接/认证失败
      */
-    void open() throws IOException {
+    synchronized void open() throws IOException {
+        if (!quota.tryAcquire()) {
+            log.warn("[lanproxy-client] quota-exceeded kind=lan sessionId={} max={} rejected={}",
+                    sessionId, quota.max(), quota.rejected());
+            throw new IOException("Outbound quota exceeded");
+        }
+        lanQuotaHeld = true;
         Socket lan = new Socket();
         lan.connect(new InetSocketAddress(lanHost, lanPort), config.tls().connectTimeoutMillis());
         this.lanSocket = lan;
         log.info("[lanproxy-client] lan-connect-ok sessionId={} lanHost={} lanPort={}", sessionId, lanHost, lanPort);
+        if (!quota.tryAcquire()) {
+            log.warn("[lanproxy-client] quota-exceeded kind=data sessionId={} max={} rejected={}",
+                    sessionId, quota.max(), quota.rejected());
+            throw new IOException("Outbound quota exceeded");
+        }
+        dataQuotaHeld = true;
         SSLSocket data = tls.connect(config.serverHost(), config.serverPort());
         this.dataSocket = data;
         send(new ProxyMessage(
@@ -207,7 +223,7 @@ final class DataSession {
      * 关闭内网连接和数据连接。先刷出尚未写完的内网字节，再通知对端。
      * 重复调用是安全的。
      */
-    void close(String reason) {
+    synchronized void close(String reason) {
         if (!closed.compareAndSet(false, true)) return;
         IdleKeepAlive current = keepAlive;
         if (current != null) current.close();
@@ -236,6 +252,14 @@ final class DataSession {
                 } catch (IOException ignored) {
                 }
             }
+        }
+        if (lanQuotaHeld) {
+            lanQuotaHeld = false;
+            quota.release();
+        }
+        if (dataQuotaHeld) {
+            dataQuotaHeld = false;
+            quota.release();
         }
         log.info("[lanproxy-client] session-closed sessionId={} reason={}", sessionId, reason);
     }
