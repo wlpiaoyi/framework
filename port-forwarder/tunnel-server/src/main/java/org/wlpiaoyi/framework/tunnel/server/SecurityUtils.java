@@ -1,4 +1,4 @@
-package org.wlpiaoyi.framework.forwarding.response;
+package org.wlpiaoyi.framework.tunnel.server;
 
 import lombok.Getter;
 import org.wlpiaoyi.framework.forwarding.utils.socket.Security;

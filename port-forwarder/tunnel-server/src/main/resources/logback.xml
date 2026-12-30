@@ -48,6 +48,7 @@
     </appender>
 
     <logger name="org.wlpiaoyi.framework.forwarding" level="DEBUG"/>
+    <logger name="org.wlpiaoyi.framework.tunnel" level="DEBUG"/>
     <logger name="org.wlpiaoyi.framework.utils.socket" level="DEBUG"/>
 
     <root level="DEBUG">

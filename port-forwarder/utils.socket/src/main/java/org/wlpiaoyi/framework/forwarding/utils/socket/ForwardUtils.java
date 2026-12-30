@@ -21,8 +21,8 @@ public class ForwardUtils {
 //    public static final int BUFF_CACHE_SIZE = 1024 * 1024 * 10;
 
     public enum ConfigSide {
-        TUNNEL_REQUEST("fw_config/forwarding/request.json"),
-        TUNNEL_RESPONSE("fw_config/forwarding/response.json");
+        TUNNEL_REQUEST("fw_config/tunnel/request.json"),
+        TUNNEL_RESPONSE("fw_config/tunnel/response.json");
 
         private final String path;
 

@@ -59,6 +59,8 @@ fw_config/lanproxy/tls/client-trust.p12
 
 `server.crt` 只用于导入信任库，导入后可以删掉。
 
+Windows 上也可以用 [`cmd/tls.generate.bat`](cmd/tls.generate.bat) 生成同一组文件。默认 `server-host` 是 `127.0.0.1`。若客户端改连域名，把该域名作为参数传入，证书 SAN 会写成对应的 `dns:` 名称。脚本会询问是否使用随机密码，以及是否把生成结果移到 `fw_config/lanproxy/tls/`。目标目录已有同名文件时不会覆盖。
+
 ## 3. 启动
 
 在仓库根目录、已设置对应环境变量的终端中：
@@ -74,8 +76,26 @@ $env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
 另开一个终端，同样先设置客户端信任库密码，再启动：
 
 ```powershell
+$env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
 & 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar
 ```
+
+### 用 PowerShell 脚本启动（Windows）
+
+在仓库根目录执行下面两个脚本。它们会设置上面的 Demo 密码，并使用已打包的 JAR。部署时把脚本、对应 JAR 和 `fw_config` 放在同一目录，再执行脚本。
+
+```powershell
+.\port-forwarder\.doc\lanproxy\cmd\powershell\server.start.ps1
+.\port-forwarder\.doc\lanproxy\cmd\powershell\client.start.ps1
+```
+
+同一台机器跑第二个客户端时，把另一份配置路径传给客户端脚本：
+
+```powershell
+.\port-forwarder\.doc\lanproxy\cmd\powershell\client.start.ps1 fw_config\lanproxy\client-home-pc.json
+```
+
+容器只部署 `proxy-server` 时，见 [用 Docker Compose 启动 proxy-server](proxy-server-docker-compose.md)。
 
 缺少证书、缺少密码环境变量、SAN 与 `serverHost` 不一致时，进程应给出可读错误并停止接入。
 

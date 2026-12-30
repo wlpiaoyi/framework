@@ -566,7 +566,7 @@ proxy-client
 mvn -pl port-forwarder/proxy-server,port-forwarder/proxy-client -am package
 ```
 
-启动时工作目录需要能读到 `fw_config/lanproxy/`。Windows、Linux 都直接 `java -jar`。需要后台运行时，再用现有仓库风格补 `startup` 脚本；脚本不是首期功能前提。
+启动时工作目录需要能读到 `fw_config/lanproxy/`。Windows、Linux 都直接 `java -jar`。本机可用 `.doc/lanproxy/cmd` 里的证书生成脚本和 PowerShell 启动脚本；Linux 上只部署 `proxy-server` 时可用同目录的 Docker Compose。
 
 发布包建议：
 

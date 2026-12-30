@@ -15,6 +15,8 @@
 - [管理接口](admin-api.md)
 - [开发计划](development-plan.md)
 - [TLS 凭据](tls-credentials.md)
+- 启动命令：[`tls.generate.bat`](cmd/tls.generate.bat)、[`server.start.ps1`](cmd/powershell/server.start.ps1)、[`client.start.ps1`](cmd/powershell/client.start.ps1)
+- [Docker Compose 启动 proxy-server](proxy-server-docker-compose.md)
 
 实现基线是 JDK 21，管理界面使用 HTML5 和原生 JavaScript。详见技术文档。
 

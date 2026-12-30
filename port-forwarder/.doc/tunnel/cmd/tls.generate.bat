@@ -128,14 +128,14 @@ if errorlevel 1 (
 )
 
 set "DestDir="
-if exist "fw_config\forwarding\" set "DestDir=%CD%\fw_config\forwarding\tls"
+if exist "fw_config\tunnel\" set "DestDir=%CD%\fw_config\tunnel\tls"
 if not defined DestDir (
   for %%I in ("%~dp0..\..\..") do (
-    if exist "%%~fI\fw_config\forwarding\" set "DestDir=%%~fI\fw_config\forwarding\tls"
+    if exist "%%~fI\fw_config\tunnel\" set "DestDir=%%~fI\fw_config\tunnel\tls"
   )
 )
 if not defined DestDir (
-  echo Cannot find fw_config\forwarding. Generated files remain in %TlsDir%.
+  echo Cannot find fw_config\tunnel. Generated files remain in %TlsDir%.
   goto :exit0
 )
 

@@ -5,7 +5,7 @@
 ## 准备文件
 
 1. 在有 JDK 21 和 Maven 的构建机上，从仓库根目录执行 `mvn -pl port-forwarder/tunnel-server -am package`。把 `port-forwarder/tunnel-server/target/tunnel-server-1.0.2-JDK21.jar` 复制到部署目录并改名为 `tunnel-server.jar`。
-2. 把 [docker-compose.yml](cmd/docker/docker-compose.yml) 和 `fw_config` 放到同一部署目录。部署 `fw_config/forwarding/response.json` 及其引用的 `response.p12`、`response-trust.p12`。已有的 PKCS#12 文件可直接在 Linux 上使用；[TLS 凭据生成指南](hub-mtls-credentials.md)中的命令是 PowerShell 示例，可以在另一台机器生成文件后再部署。
+2. 把 [docker-compose.yml](cmd/docker/docker-compose.yml) 和 `fw_config` 放到同一部署目录。部署 `fw_config/tunnel/response.json` 及其引用的 `response.p12`、`response-trust.p12`。已有的 PKCS#12 文件可直接在 Linux 上使用；[TLS 凭据生成指南](hub-mtls-credentials.md)中的命令是 PowerShell 示例，可以在另一台机器生成文件后再部署。
 3. 把部署用的 `response.json` 中的 `bindAddress` 改为 `0.0.0.0`，让 Docker 映射的流量能到达容器内的服务；`port` 保持 `8282`，`wireProtocol` 保持 `tls-v2`，TLS 保持启用。
 
 ### 部署目录示例
@@ -19,7 +19,7 @@
 ├── tunnel-server.jar
 ├── .logs/
 └── fw_config/
-    └── forwarding/
+    └── tunnel/
         ├── response.json
         └── tls/
             ├── response.p12
@@ -27,6 +27,8 @@
 ```
 
 `/opt/port-forwarder/` 可以换成其他目录，保持上述相对路径即可。启动前进入 `docker-compose.yml` 所在目录。
+
+从旧目录 `fw_config/forwarding` 升级时，部署机也要改过来。新 JAR 读取 `fw_config/tunnel/response.json`，该文件里的 `tls.keyStore` 和 `tls.trustStore` 必须写成 `fw_config/tunnel/tls/response.p12` 和 `fw_config/tunnel/tls/response-trust.p12`。证书文件放到 `fw_config/tunnel/tls/`。只替换 JAR、仍保留 JSON 里的旧路径时，启动会报 `NoSuchFileException: fw_config/forwarding/tls/response.p12`。改完后重新执行 `docker-compose up -d`。
 
 ## 配置 TLS 密码
 
@@ -90,7 +92,7 @@ docker exec -it port-forwarder-tunnel-server bash
 ```sh
 pwd
 ls -l /app
-ls -l /app/fw_config/forwarding
+ls -l /app/fw_config/tunnel
 ps -ef
 ```
 
@@ -103,7 +105,7 @@ ps -ef
 在部署目录执行，按修改内容选择命令：
 
 ```sh
-# 只改了 fw_config/forwarding/response.json：重启容器，Java 启动时重新读取配置
+# 只改了 fw_config/tunnel/response.json：重启容器，Java 启动时重新读取配置
 docker-compose restart tunnel-server
 
 # 改了 docker-compose.yml 或 .env（端口、密码、时区、容器名等）：按新配置重建容器

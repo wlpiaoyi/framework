@@ -8,7 +8,7 @@ services:
     container_name: port-forwarder-tunnel-server
     # 使用 Java 21 运行时镜像；运行的是宿主机挂载的 JAR，无需构建自定义镜像。
     image: eclipse-temurin:21-jre
-    # Java 从此目录查找 tunnel-server.jar 和 fw_config/forwarding/response.json。
+    # Java 从此目录查找 tunnel-server.jar 和 fw_config/tunnel/response.json。
     # response.json 中的相对证书路径也以此目录为基准。
     working_dir: /app
     # JVM 显式使用东八区，保证 Java 日志时间与容器时区一致。
@@ -44,7 +44,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # 只读挂载配置及证书目录。保持 forwarding/response.json 与其引用的证书路径一致。
+      # 只读挂载配置及证书目录。保持 tunnel/response.json 与其引用的证书路径一致。
       # fw_config 必须事先存在；容器不会在宿主机上自动创建该目录。
       - type: bind
         source: ./fw_config

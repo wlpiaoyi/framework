@@ -1,4 +1,4 @@
-package org.wlpiaoyi.framework.forwarding.response;
+package org.wlpiaoyi.framework.tunnel.server;
 
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 
@@ -6,7 +6,7 @@ import java.io.IOException;
 
 /**
  * response 模块的入口类（JVM 启动主类）。
- * 从 {@code fw_config/forwarding/response.json} 读取监听和 TLS 配置并启动服务。
+ * 从 {@code fw_config/tunnel/response.json} 读取监听和 TLS 配置并启动服务。
  */
 public class AppLoader {
 

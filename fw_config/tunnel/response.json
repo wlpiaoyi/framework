@@ -19,9 +19,9 @@
   ],
   "tls": {
     "enabled": true,
-    "keyStore": "fw_config/forwarding/tls/response.p12",
+    "keyStore": "fw_config/tunnel/tls/response.p12",
     "keyStorePasswordEnv": "FW_RESPONSE_KEYSTORE_PASSWORD",
-    "trustStore": "fw_config/forwarding/tls/response-trust.p12",
+    "trustStore": "fw_config/tunnel/tls/response-trust.p12",
     "trustStorePasswordEnv": "FW_RESPONSE_TRUSTSTORE_PASSWORD",
     "handshakeTimeoutMillis": 5000
   }

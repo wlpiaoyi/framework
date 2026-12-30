@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 public final class ForwardingLogging {
 
     private static final String FORWARDING_PACKAGE = "org.wlpiaoyi.framework.forwarding";
+    private static final String TUNNEL_PACKAGE = "org.wlpiaoyi.framework.tunnel";
     private static final String SOCKET_PACKAGE = "org.wlpiaoyi.framework.utils.socket";
 
     private ForwardingLogging() {
@@ -37,6 +38,7 @@ public final class ForwardingLogging {
         if (LoggerFactory.getILoggerFactory() instanceof LoggerContext lc) {
             Level level = debugEnabled ? Level.DEBUG : Level.INFO;
             lc.getLogger(FORWARDING_PACKAGE).setLevel(level);
+            lc.getLogger(TUNNEL_PACKAGE).setLevel(level);
             lc.getLogger(SOCKET_PACKAGE).setLevel(level);
         }
     }
@@ -49,6 +51,7 @@ public final class ForwardingLogging {
         Logger root = lc.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         root.setLevel(Level.ERROR);
         lc.getLogger(FORWARDING_PACKAGE).setLevel(Level.ERROR);
+        lc.getLogger(TUNNEL_PACKAGE).setLevel(Level.ERROR);
         lc.getLogger(SOCKET_PACKAGE).setLevel(Level.ERROR);
 
         Appender<ILoggingEvent> infoFile = root.getAppender("file_info");

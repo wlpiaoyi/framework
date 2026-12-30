@@ -39,7 +39,7 @@ public class ForwardingLoggingTest {
 
         Logger root = context.getLogger(Logger.ROOT_LOGGER_NAME);
         root.setLevel(Level.INFO);
-        context.getLogger("org.wlpiaoyi.framework.forwarding").setLevel(Level.INFO);
+        context.getLogger("org.wlpiaoyi.framework.tunnel").setLevel(Level.INFO);
 
         ListAppender<ILoggingEvent> console = new ListAppender<>();
         console.setName("console");
@@ -61,7 +61,7 @@ public class ForwardingLoggingTest {
 
         ForwardingLogging.apply(false, true);
 
-        var log = LoggerFactory.getLogger("org.wlpiaoyi.framework.forwarding.request.Server");
+        var log = LoggerFactory.getLogger("org.wlpiaoyi.framework.tunnel.client.Server");
         log.debug("details");
         log.info("normal");
         log.warn("warning");
@@ -85,8 +85,8 @@ public class ForwardingLoggingTest {
         console.start();
         root.addAppender(console);
 
-        var request = context.getLogger("org.wlpiaoyi.framework.forwarding.request.ServerReader");
-        var response = context.getLogger("org.wlpiaoyi.framework.forwarding.response.ServerReader");
+        var request = context.getLogger("org.wlpiaoyi.framework.tunnel.client.ServerReader");
+        var response = context.getLogger("org.wlpiaoyi.framework.tunnel.server.ServerReader");
         var transport = context.getLogger(ForwardingTransport.class);
         var unrelated = context.getLogger("org.other.Dependency");
 

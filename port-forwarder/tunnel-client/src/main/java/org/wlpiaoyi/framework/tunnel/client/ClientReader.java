@@ -1,4 +1,4 @@
-package org.wlpiaoyi.framework.forwarding.request;
+package org.wlpiaoyi.framework.tunnel.client;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;

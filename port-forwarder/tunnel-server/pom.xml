@@ -34,7 +34,7 @@
                     <archive>
                         <manifest>
                             <!--换成自己的主类-->
-                            <mainClass>org.wlpiaoyi.framework.forwarding.response.AppLoader</mainClass>
+                            <mainClass>org.wlpiaoyi.framework.tunnel.server.AppLoader</mainClass>
                         </manifest>
                     </archive>
                 </configuration>

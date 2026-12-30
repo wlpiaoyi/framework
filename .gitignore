@@ -41,10 +41,10 @@ lab/document/target/
 fw_config/selenium/chromedriver
 fw_config/selenium/chromedriver
 fw_config/selenium/cur_date.dat
-fw_config/forwarding/tls/
-/fw_config/forwarding/key.pri
-/fw_config/forwarding/key.pub
-/fw_config/forwarding/legacy-keys/
+fw_config/tunnel/tls/
+/fw_config/tunnel/key.pri
+/fw_config/tunnel/key.pub
+/fw_config/tunnel/legacy-keys/
 forwarding/client.socket/target/
 forwarding/response/target/
 forwarding/utils.socket/target/
@@ -56,7 +56,7 @@ lab/iotda/target/
 .data/
 .logs/
 logs/
-fw_config/forwarding/tls-prod/
+fw_config/tunnel/tls-prod/
 port-forwarder/tunnel-server/target/
 port-forwarder/tunnel-client/target
 port-forwarder/proxy-protocol/target/

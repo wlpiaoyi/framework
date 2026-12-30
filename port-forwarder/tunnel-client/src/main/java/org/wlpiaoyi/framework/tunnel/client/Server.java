@@ -1,4 +1,4 @@
-package org.wlpiaoyi.framework.forwarding.request;
+package org.wlpiaoyi.framework.tunnel.client;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
@@ -14,7 +14,7 @@ import java.io.IOException;
 /**
  * request 模块的核心服务端启动器。
  * <p>
- * 负责根据配置文件 {@code fw_config/forwarding/request.json} 中的 {@code dict} 映射，
+ * 负责根据配置文件 {@code fw_config/tunnel/request.json} 中的 {@code dict} 映射，
  * 在本地启动多个监听端口。每个端口对应一个远端目标地址，
  * 形成“本地应用 → request 监听端口 → response（Hub）→ 真实目标”的转发链路。
  * 配置启用 mTLS 时，它只保护 request 与 response 之间的隧道。

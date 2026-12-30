@@ -2,8 +2,8 @@
 
 两个进程各自从工作目录读取配置。可以从仓库根目录启动两个 JAR，也可以为它们使用不同的工作目录。
 
-- **tunnel-client** 读取 `fw_config/forwarding/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标。旧协议使用 `publicKey` 指定帧加密的公钥文件。
-- **tunnel-server** 读取 `fw_config/forwarding/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
+- **tunnel-client** 读取 `fw_config/tunnel/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标。旧协议使用 `publicKey` 指定帧加密的公钥文件。
+- **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
 
 两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
@@ -48,7 +48,7 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 
 - `keyStore`：包含本端私钥及证书链的 PKCS#12 文件。tunnel-server 证书需要匹配 tunnel-client 配置的 `host`（DNS 或 IP 的 SAN）；tunnel-client 证书用于客户端认证。
 - `trustStore`：仅包含对端受信任证书或签发机构的 PKCS#12 文件。tunnel-server 一侧应使用专用于 tunnel-client 的信任根。
-- `keyStorePasswordEnv` 和 `trustStorePasswordEnv`：保存对应密码的**环境变量名**。示例凭据路径在 Git 忽略的 `fw_config/forwarding/tls/` 下，仓库不提供可用的证书和密码。
+- `keyStorePasswordEnv` 和 `trustStorePasswordEnv`：保存对应密码的**环境变量名**。示例凭据路径在 Git 忽略的 `fw_config/tunnel/tls/` 下，仓库不提供可用的证书和密码。
 - `handshakeTimeoutMillis`：两端均可选，默认 `5000`；`connectTimeoutMillis`：tunnel-client 连接 tunnel-server 时可选，默认 `5000`。均为正整数毫秒，与 `timeOut`（入站读取超时）独立。
 
 默认启用时，TLS 配置缺失或无法初始化会阻止进程监听。TLS 只保护 tunnel-client ↔ tunnel-server；外部应用到 tunnel-client、tunnel-server 到实际目标仍用原有传输，不需要为目标登记白名单。详见 [tunnel-server 客户端身份验证修复方案](solutions/hub-client-authentication-solution.md)。
@@ -57,7 +57,7 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 
 `wireProtocol` 是 `request.json` 和 `response.json` 的顶层字段，与 `tls` 同级。仓库两份示例均显式配置 `tls-v2`；已有配置如果不填，仍按 `legacy-v1` 解析。
 
-- 不填或填写 `"legacy-v1"`：必须自行配置配对的 `publicKey` / `privateKey`，仓库不再提供默认密钥，也不再提供旧的 RSA 生成入口。把私钥放在仅运行帐号可读的外部目录，或本地 Git 忽略的 `fw_config/forwarding/legacy-keys/`。不要使用仓库历史中的密钥。
+- 不填或填写 `"legacy-v1"`：必须自行配置配对的 `publicKey` / `privateKey`，仓库不再提供默认密钥，也不再提供旧的 RSA 生成入口。把私钥放在仅运行帐号可读的外部目录，或本地 Git 忽略的 `fw_config/tunnel/legacy-keys/`。不要使用仓库历史中的密钥。
 - 填写 `"tls-v2"`：必须启用 TLS 1.3 双向认证，转发载荷仅由 TLS 加密，不读取旧的 `publicKey` / `privateKey`，可删除这两个旧配置项。TLS 的 PKCS#12 凭据和密码环境变量仍需保留。
 
 切换时，在两个配置文件的顶层都添加 `"wireProtocol": "tls-v2"`，保留各自现有的 `tls` 对象及其凭据字段，并确认 `tls.enabled` 为 `true`（也可以省略 `enabled`，默认开启）。协调重启两端；只有协商出 `port-forwarder/2` 才会开始传输应用帧。版本不匹配会断开，`tls-v2` 加 `tls.enabled: false` 会阻止启动，均不会降级。详见 [tunnel-server 回程流量保密修复方案](solutions/hub-return-traffic-confidentiality-solution.md)。

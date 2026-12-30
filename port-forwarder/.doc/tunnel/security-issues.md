@@ -107,7 +107,7 @@ Compose 没有设置 `user`。官方 `eclipse-temurin:21-jre` 在未改用户时
 
 ### 6.7 中：部署文档中的端口与当前配置不一致
 
-`docker-compose.yml` 和仓库中的 `fw_config/forwarding/response.json` 使用端口 `30010`。`tunnel-server-docker-compose.md` 仍写容器内端口保持 `8282`，并把 `8282` 写成默认端口。Compose 注释里的本机映射示例也还是 `8282`。
+`docker-compose.yml` 和仓库中的 `fw_config/tunnel/response.json` 使用端口 `30010`。`tunnel-server-docker-compose.md` 仍写容器内端口保持 `8282`，并把 `8282` 写成默认端口。Compose 注释里的本机映射示例也还是 `8282`。
 
 - **影响**：按文档改配置时，可能把监听端口、映射端口和 `request.json` 的 `host` 改得不一致，导致服务不可达，或误以为仍在使用旧端口。
 - **整改**：部署文档、Compose 注释和实际 `response.json` 使用同一端口。证书 SAN 仍须匹配 `request.json` 里 `host` 的主机部分。
