@@ -124,8 +124,8 @@ C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd
 | 1 | 工程骨架与协议 | 新模块能编译；帧能正确编解码 | 通过 |
 | 2 | TLS 接入与 token 校验 | 正确 token 能上线，错误 token 被拒绝 | 通过 |
 | 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 通过 |
-| 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 待验证 |
-| 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 未开始 |
+| 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 通过 |
+| 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 待验证 |
 | 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 未开始 |
 | 7 | Web 管理台 | 浏览器里能完成登录、客户端、映射、统计 | 未开始 |
 | 8 | 配额、日志与收尾验收 | 超限拒绝、日志无敏感信息，整条链路可交付 | 未开始 |
@@ -548,17 +548,17 @@ token 明文仍在 `fw_config/lanproxy/client.json`。映射仍只在 `fw_config
 
 ### 阶段 4 结果
 
-记录时间：2026-12-30。状态：**待验证**。确认前不进入阶段 5。
+记录时间：2026-12-30。状态：**通过**。你已确认本阶段通过。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 同端口多连接并发 | 8 路同时 `curl http://127.0.0.1:18080/` 均返回 `lanproxy-phase4-ok`；日志中同时出现多个 `sessionId` | 待你确认 |
-| 2 | 关闭一条连接不影响其余 | 一条 keep-alive 连接保持期间，另一路 `curl` 仍返回页面；关掉该连接后再访问仍成功 | 待你确认 |
-| 3 | 内网断开后对应外部连接结束 | 停掉 `18081` 后访问 `18080` 得到空响应；服务器、客户端进程仍在 | 待你确认 |
-| 4 | 内网恢复后新访问成功 | 重新拉起 `18081` 后映射端口再次返回 `lanproxy-phase4-ok` | 待你确认 |
-| 5 | 客户端重启后恢复转发 | 停掉客户端后映射访问失败，日志 `user-rejected ... reason=client-offline`；再启动后 `auth-ok`，映射恢复 | 待你确认 |
-| 6 | 控制连接断开后清理并重连 | 保持中的用户连接在停掉服务器后读到结束；客户端日志 `reconnect-wait delayMillis=1000` 随后倍增；服务器起来后自动 `auth-ok`，映射再次返回页面 | 待你确认 |
-| 7 | 注释和日志符合第 2 节 | 多会话、心跳、空闲关闭、重连均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 待你确认 |
+| 1 | 同端口多连接并发 | 8 路同时 `curl http://127.0.0.1:18080/` 均返回 `lanproxy-phase4-ok`；日志中同时出现多个 `sessionId` | 通过 |
+| 2 | 关闭一条连接不影响其余 | 一条 keep-alive 连接保持期间，另一路 `curl` 仍返回页面；关掉该连接后再访问仍成功 | 通过 |
+| 3 | 内网断开后对应外部连接结束 | 停掉 `18081` 后访问 `18080` 得到空响应；服务器、客户端进程仍在 | 通过 |
+| 4 | 内网恢复后新访问成功 | 重新拉起 `18081` 后映射端口再次返回 `lanproxy-phase4-ok` | 通过 |
+| 5 | 客户端重启后恢复转发 | 停掉客户端后映射访问失败，日志 `user-rejected ... reason=client-offline`；再启动后 `auth-ok`，映射恢复 | 通过 |
+| 6 | 控制连接断开后清理并重连 | 保持中的用户连接在停掉服务器后读到结束；客户端日志 `reconnect-wait delayMillis=1000` 随后倍增；服务器起来后自动 `auth-ok`，映射再次返回页面 | 通过 |
+| 7 | 注释和日志符合第 2 节 | 多会话、心跳、空闲关闭、重连均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 通过 |
 
 本阶段改动：
 
@@ -594,6 +594,53 @@ token 明文仍在 `fw_config/lanproxy/client.json`。映射仍只在 `fw_config
 - 至少两份客户端 JSON 示例
 - 两个客户端的启动说明
 
+当前预置：
+
+| 客户端 | 服务器文件 | 客户端配置 | 映射 | token 明文 |
+|---|---|---|---|---|
+| `office-a` | `fw_config/lanproxy/clients/office-a.json` | `fw_config/lanproxy/client.json` | 以该 JSON 当前内容为准 | `dev-office-a-token` |
+| `home-pc` | `fw_config/lanproxy/clients/home-pc.json` | `fw_config/lanproxy/client-home-pc.json` | `18082 -> 127.0.0.1:18083` | `dev-home-pc-token` |
+
+服务器文件只保存 `tokenHash`。两个客户端必须使用各自 token。
+
+### 建议命令
+
+先打包。`home-pc` 的内网演示服务监听 `18083`。`office-a` 的内网服务按它自己的映射准备。
+
+```powershell
+$mvn = 'C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd'
+& $mvn -pl port-forwarder/proxy-server,port-forwarder/proxy-client -am package
+
+New-Item -ItemType Directory -Force "$env:TEMP\lanproxy-http-home" | Out-Null
+Set-Content -Path "$env:TEMP\lanproxy-http-home\index.html" -Value "lanproxy-phase5-home" -Encoding ascii
+Start-Process -FilePath py -ArgumentList @('-3','-m','http.server','18083','--bind','127.0.0.1') -WorkingDirectory "$env:TEMP\lanproxy-http-home"
+```
+
+启动服务器后，分别启动两个客户端：
+
+```powershell
+$env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
+```
+
+```powershell
+$env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar
+```
+
+```powershell
+$env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar fw_config/lanproxy/client-home-pc.json
+```
+
+访问 `home-pc` 映射：
+
+```powershell
+curl.exe http://127.0.0.1:18082/
+```
+
+验证重复端口时，临时把 `home-pc.json` 的 `inetPort` 改成与 `office-a` 相同，启动服务器应失败。看完后改回 `18082`。验证文件名时，临时放入 `clients/mismatch.json`，其中 `clientId` 不要写成 `mismatch`。看完后删掉该文件。
+
 ### 你来验证
 
 | 序号 | 操作 | 期望 |
@@ -604,6 +651,7 @@ token 明文仍在 `fw_config/lanproxy/client.json`。映射仍只在 `fw_config
 | 4 | 停掉其中一个客户端 | 它的映射端口不可用，另一个客户端的映射端口仍可用 |
 | 5 | 故意让两个客户端配置同一个 `inetPort` | 服务器拒绝启动或拒绝加载，并指出冲突 |
 | 6 | 放入一份文件名和 `clientId` 不一致的 JSON | 被拒绝 |
+| 7 | 查看本阶段注释和日志 | 符合第 2 节，日志无 token、密码、业务载荷 |
 
 ### 通过标准
 
@@ -616,14 +664,26 @@ token 明文仍在 `fw_config/lanproxy/client.json`。映射仍只在 `fw_config
 
 ### 阶段 5 结果
 
+记录时间：2026-12-30。状态：**待验证**。确认前不进入阶段 6。
+
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 两个客户端映射不同内网服务 |  | 未开始 |
-| 2 | `clients/` 下两份 JSON |  | 未开始 |
-| 3 | 两路转发互不串线 |  | 未开始 |
-| 4 | 一个离线不影响另一个 |  | 未开始 |
-| 5 | 重复 `inetPort` 被拒绝 |  | 未开始 |
-| 6 | 文件名与 `clientId` 不一致被拒绝 |  | 未开始 |
+| 1 | 两个客户端映射不同内网服务 | `office-a` 使用当前 `office-a.json` 映射；`home-pc` 为 `18082 -> 127.0.0.1:18083` | 待你确认 |
+| 2 | `clients/` 下两份 JSON | 已有 `office-a.json`、`home-pc.json` | 待你确认 |
+| 3 | 两路转发互不串线 | 两客户端同时 `client-online`；`curl http://127.0.0.1:18082/` 返回 `lanproxy-phase5-home`；访问 `office-a` 的 `8080` 未返回该页面 | 待你确认 |
+| 4 | 一个离线不影响另一个 | 停掉 `home-pc` 后 `18082` 失败，日志 `user-rejected inetPort=18082 ... reason=client-offline`；`office-a` 的 `8080` 仍能建立会话 | 待你确认 |
+| 5 | 重复 `inetPort` 被拒绝 | 服务器启动失败：`Duplicate inetPort 8080 in home-pc.json and office-a.json` | 待你确认 |
+| 6 | 文件名与 `clientId` 不一致被拒绝 | 服务器启动失败：`clientId does not match file name: mismatch.json` | 待你确认 |
+| 7 | 注释和日志符合第 2 节 | 启动时记录 `clients=2` 和各 `clientId`；日志未出现 token、摘要或页面正文 | 待你确认 |
+
+本阶段改动：
+
+| 路径 | 内容 |
+|---|---|
+| `proxy-server` | 扫描客户端目录，校验文件名、`inetPort`、`tokenHash`；多客户端同时在线且离线互不影响 |
+| `proxy-client` | 可用第二个参数指定另一份客户端配置 |
+| `fw_config/lanproxy/clients/home-pc.json` | 第二个客户端，映射 `18082 -> 127.0.0.1:18083` |
+| `fw_config/lanproxy/client-home-pc.json` | `home-pc` 的本地开发 token |
 
 ## 9. 阶段 6：管理接口
 

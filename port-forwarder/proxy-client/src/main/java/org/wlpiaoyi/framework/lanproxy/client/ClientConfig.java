@@ -7,11 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
- * {@code proxy-client} 启动配置，对应 {@code fw_config/lanproxy/client.json}。
+ * {@code proxy-client} 启动配置。默认文件是 {@code fw_config/lanproxy/client.json}，也可指定另一份客户端配置。
  * 这里只保留接入服务器所需的身份、地址和信任库。出现映射表字段时拒绝加载。
- * token 明文只留在本对象中，不得写入日志。
+ * {@code clientId} 只允许字母、数字和连字符。token 明文只留在本对象中，不得写入日志。
  */
 public record ClientConfig(
         String clientId,
@@ -21,6 +22,7 @@ public record ClientConfig(
         TlsConfig tls
 ) {
     public static final Path DEFAULT_PATH = Path.of("fw_config/lanproxy/client.json");
+    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9-]+");
 
     /**
      * 客户端 TLS 配置。{@code trustStorePasswordEnv} 是环境变量名，不是密码本身。
@@ -48,6 +50,9 @@ public record ClientConfig(
         }
         Map<?, ?> root = ReaderUtils.loadMap(path.toString(), StandardCharsets.UTF_8);
         String clientId = requiredString(root, "clientId");
+        if (!CLIENT_ID.matcher(clientId).matches()) {
+            throw new IOException("Illegal clientId: " + clientId);
+        }
         String token = requiredString(root, "token");
         String serverHost = requiredString(root, "serverHost");
         int serverPort = requiredPort(root.get("serverPort"), "serverPort");

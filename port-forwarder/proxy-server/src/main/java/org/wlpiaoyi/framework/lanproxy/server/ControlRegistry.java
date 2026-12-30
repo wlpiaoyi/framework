@@ -3,7 +3,7 @@ package org.wlpiaoyi.framework.lanproxy.server;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 记录当前在线的控制连接。同一 {@code clientId} 只保留先登记成功的那条。
+ * 记录当前在线的控制连接。不同 {@code clientId} 可以同时在线；同一 {@code clientId} 只保留先登记成功的那条。
  * 登记和注销可被多条接入虚拟线程并发调用。
  */
 final class ControlRegistry {

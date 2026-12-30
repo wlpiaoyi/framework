@@ -8,7 +8,8 @@ import java.nio.file.Path;
 /**
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
- * 并按 {@code dataFile} 中的预置映射启动对外端口。阶段 4 支持同一端口多会话、心跳和断线清理。管理 HTTP 仍不做。
+ * 并扫描 {@code dataFile} 目录，按每个客户端一份 JSON 启动各自映射端口。
+ * 阶段 5 支持多个客户端同时在线；一个客户端离线只影响它自己的映射。管理 HTTP 仍不做。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);
@@ -26,10 +27,16 @@ public final class ServerApp {
             ClientStore clients = new ClientStore(Path.of(config.dataFile()).toAbsolutePath().normalize());
             ControlRegistry registry = new ControlRegistry();
             mappingPorts = new MappingPortManager(config, registry);
-            mappingPorts.start(clients.loadAll());
+            var loadedClients = clients.loadAll();
+            mappingPorts.start(loadedClients);
             acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts);
-            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} maxConcurrentSessions={} timeOut={}",
-                    config.bindAddress(), config.port(), config.dataFile(), config.maxConcurrentSessions(), config.timeOut());
+            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} maxConcurrentSessions={} timeOut={}",
+                    config.bindAddress(), config.port(), config.dataFile(), loadedClients.size(),
+                    config.maxConcurrentSessions(), config.timeOut());
+            for (ClientRecord client : loadedClients) {
+                log.info("[lanproxy-server] client-config clientId={} mappings={}",
+                        client.clientId(), client.mappings().size());
+            }
             acceptServer.start();
             ClientAcceptServer runningAccept = acceptServer;
             MappingPortManager runningMappings = mappingPorts;

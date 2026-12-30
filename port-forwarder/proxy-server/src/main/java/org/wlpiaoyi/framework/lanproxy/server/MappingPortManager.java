@@ -22,8 +22,8 @@ import java.util.concurrent.Executors;
 /**
  * 按客户端 JSON 中的映射监听 {@code inetPort}，并为每条用户连接建立独立会话。
  * 同一映射端口可同时处理多条用户连接；每条会话有自己的 {@code sessionId} 和数据连接。
- * 进程启动时读取预置映射；客户端离线时仍保持端口监听，但立即关闭新的用户连接。
- * 控制连接断开时关闭该客户端当前全部用户会话，不影响其他映射端口的监听。
+ * 进程启动时读取全部客户端映射；某个客户端离线时仍保持它的端口监听，但立即关闭新的用户连接。
+ * 一个客户端的控制连接断开时，只关闭该客户端当前全部用户会话，其他客户端的映射和会话继续工作。
  */
 final class MappingPortManager implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(MappingPortManager.class);
@@ -49,8 +49,10 @@ final class MappingPortManager implements AutoCloseable {
     void start(List<ClientRecord> clients) throws IOException {
         for (ClientRecord client : clients) {
             for (Mapping mapping : client.mappings()) {
-                if (mappings.putIfAbsent(mapping.inetPort(), mapping) != null) {
-                    throw new IOException("Duplicate inetPort: " + mapping.inetPort());
+                Mapping previous = mappings.putIfAbsent(mapping.inetPort(), mapping);
+                if (previous != null) {
+                    throw new IOException("Duplicate inetPort " + mapping.inetPort()
+                            + " for clientId=" + previous.clientId() + " and clientId=" + mapping.clientId());
                 }
                 bind(mapping);
             }

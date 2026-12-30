@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@code AUTH} 走控制连接认证；{@code CONNECT} 走数据连接配对。
  * 控制连接顺序固定为：TLS 1.3 握手 → 校验 ALPN → 读取 {@code AUTH} → 校验 token 摘要 →
  * 登记在线 → 返回 {@code AUTH_OK} → 启动心跳。任一步失败都关闭这条新连接，不影响已经在线的会话。
- * 控制连接断开或读空闲后，注销在线状态并关闭该客户端全部用户会话。
+ * 控制连接断开或读空闲后，只注销该 {@code clientId} 并关闭它自己的用户会话，不影响其他在线客户端。
  * </p>
  */
 final class ClientAcceptServer implements AutoCloseable {
