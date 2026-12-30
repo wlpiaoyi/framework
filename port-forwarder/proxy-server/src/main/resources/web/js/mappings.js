@@ -135,7 +135,7 @@
   }
 
   async function remove(clientId, inetPort) {
-    if (!confirm(t("confirmDeleteMapping"))) return;
+    if (!await LanproxyUi.confirm(t("confirmDeleteMapping"))) return;
     try {
       await LanproxyApi.request("/mapping/delete", { clientId: clientId, inetPort: inetPort });
       await LanproxyClients.reloadAfterChange();

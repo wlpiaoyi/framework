@@ -190,7 +190,7 @@
   }
 
   async function reissue(clientId) {
-    if (!confirm(t("confirmReissue"))) return;
+    if (!await LanproxyUi.confirm(t("confirmReissue"))) return;
     try {
       const data = await LanproxyApi.request("/client/reissue-token", { clientId: clientId });
       await refresh();
@@ -201,7 +201,7 @@
   }
 
   async function remove(clientId) {
-    if (!confirm(t("confirmDeleteClient"))) return;
+    if (!await LanproxyUi.confirm(t("confirmDeleteClient"))) return;
     try {
       await LanproxyApi.request("/client/delete", { clientId: clientId });
       await refresh();

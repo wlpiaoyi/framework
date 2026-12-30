@@ -20,6 +20,7 @@
     LanproxyI18n.bindSwitcher();
     LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
+    LanproxyUi.bind();
     LanproxyClients.bind();
     LanproxyMetrics.bind();
     if (new URLSearchParams(location.search).get("view") === "metrics") {
@@ -29,6 +30,7 @@
       button.addEventListener("click", function () { showView(button.dataset.view); });
     });
     document.getElementById("logout-btn").addEventListener("click", async function () {
+      if (!await LanproxyUi.confirm(LanproxyI18n.t("confirmLogout"))) return;
       try {
         await LanproxyApi.request("/logout", {});
       } finally {

@@ -28,7 +28,9 @@
     LanproxyI18n.bindSwitcher();
     LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
+    LanproxyUi.bind();
     document.getElementById("logout-btn").addEventListener("click", async function () {
+      if (!await LanproxyUi.confirm(LanproxyI18n.t("confirmLogout"))) return;
       try {
         await LanproxyApi.request("/logout", {});
       } finally {

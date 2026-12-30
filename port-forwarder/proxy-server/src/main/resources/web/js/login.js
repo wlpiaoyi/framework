@@ -10,6 +10,7 @@
     LanproxyI18n.bindSwitcher();
     LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
+    LanproxyUi.bind();
     try {
       await LanproxyApi.request("/client/list", {});
       location.href = "/app.html";
