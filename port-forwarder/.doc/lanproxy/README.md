@@ -13,6 +13,7 @@
 - [功能需求](requirements.md)
 - [技术文档](technical.md)
 - [管理接口](admin-api.md)
+- [开发计划](development-plan.md)
 
 实现基线是 JDK 21，管理界面使用 HTML5 和原生 JavaScript。详见技术文档。
 
