@@ -2,6 +2,7 @@
   "bindAddress": "0.0.0.0",
   "port": 30010,
   "outputMode": "logs",
+  "debugEnabled": false,
   "logEnabledDesc": [
     "outputMode = logs：输出日志（默认）。",
     "outputMode = silent：不输出正常日志；错误日志仍输出。",

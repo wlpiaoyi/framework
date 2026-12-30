@@ -1,18 +1,18 @@
-# 仅启动后端 response（Hub），不启动 request。
-# 将本文件、response.jar、fw_config 和从 .env.example 复制的 .env 放在同一部署目录。
-# 在部署目录运行 docker compose up -d；用 docker compose logs -f response 查看日志。
-# 完整部署步骤见 ../response-docker-compose.md。
+# 仅启动后端 tunnel-server，不启动 tunnel-client。
+# 将本文件、tunnel-server.jar、fw_config 和从 .env.example 复制的 .env 放在同一部署目录。
+# 在部署目录运行 docker compose up -d；用 docker compose logs -f tunnel-server 查看日志。
+# 完整部署步骤见 ../tunnel-server-docker-compose.md。
 services:
-  response:
+  tunnel-server:
     # docker-compose ps 中 NAME 列显示的容器名，不是镜像名。改名后重新执行 docker-compose up -d。
-    container_name: port-forwarder-response
+    container_name: port-forwarder-tunnel-server
     # 使用 Java 21 运行时镜像；运行的是宿主机挂载的 JAR，无需构建自定义镜像。
     image: eclipse-temurin:21-jre
-    # Java 从此目录查找 response.jar 和 fw_config/forwarding/response.json。
+    # Java 从此目录查找 tunnel-server.jar 和 fw_config/forwarding/response.json。
     # response.json 中的相对证书路径也以此目录为基准。
     working_dir: /app
     # JVM 显式使用东八区，保证 Java 日志时间与容器时区一致。
-    command: ["java", "-Duser.timezone=Asia/Shanghai", "-jar", "response.jar"]
+    command: ["java", "-Duser.timezone=Asia/Shanghai", "-jar", "tunnel-server.jar"]
     # 容器根文件系统只读。JVM 仍要写临时文件，所以单独给 /tmp 一块可写内存盘。
     read_only: true
     tmpfs:
@@ -31,16 +31,16 @@ services:
       # 分别对应 response.json 的 tls.keyStorePasswordEnv 和 tls.trustStorePasswordEnv。
       # Compose 从 .env 读取密码并传入容器。同名终端变量优先。
       # ${变量:?提示} 会在变量未设置或为空时中止启动。
-      # 密钥库包含 response 的私钥和证书，信任库包含用于验证 request 的受信证书。
+      # 密钥库包含 tunnel-server 的私钥和证书，信任库包含用于验证 tunnel-client 的受信证书。
       FW_RESPONSE_KEYSTORE_PASSWORD: "${FW_RESPONSE_KEYSTORE_PASSWORD:?Set FW_RESPONSE_KEYSTORE_PASSWORD}"
       FW_RESPONSE_TRUSTSTORE_PASSWORD: "${FW_RESPONSE_TRUSTSTORE_PASSWORD:?Set FW_RESPONSE_TRUSTSTORE_PASSWORD}"
 
     volumes:
-      # 左侧 source 相对于本 Compose 文件。把打包好的 response JAR 改名为 response.jar。
+      # 左侧 source 相对于本 Compose 文件。把打包好的 tunnel-server JAR 改名为 tunnel-server.jar。
       # 只读挂载；若文件不存在，Compose 报错，不会在该位置自动创建目录。
       - type: bind
-        source: ./response.jar
-        target: /app/response.jar
+        source: ./tunnel-server.jar
+        target: /app/tunnel-server.jar
         read_only: true
         bind:
           create_host_path: false

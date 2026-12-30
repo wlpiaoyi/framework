@@ -13,8 +13,8 @@
     <artifactId>port-forwarder</artifactId>
     <packaging>pom</packaging>
     <modules>
-        <module>response</module>
-        <module>request</module>
+        <module>tunnel-server</module>
+        <module>tunnel-client</module>
         <module>utils.socket</module>
     </modules>
     <dependencyManagement>

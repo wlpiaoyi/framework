@@ -12,6 +12,7 @@ import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.Config
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.DASHBOARD;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.LOGS;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.SILENT;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.resolveDebugEnabled;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.resolveOutputMode;
 
 public class ForwardingOutputModeTest {
@@ -45,5 +46,16 @@ public class ForwardingOutputModeTest {
         assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", "typo"), REQUEST));
         assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", false), REQUEST));
         assertThrows(IOException.class, () -> resolveOutputMode(Collections.singletonMap("outputMode", null), REQUEST));
+    }
+
+    @Test
+    public void debugSwitchDefaultsOffAndRequiresJsonBooleanForBothSides() throws IOException {
+        for (var side : ForwardUtils.ConfigSide.values()) {
+            assertFalse(resolveDebugEnabled(Map.of(), side));
+            assertFalse(resolveDebugEnabled(Map.of("debugEnabled", false), side));
+            assertTrue(resolveDebugEnabled(Map.of("debugEnabled", true), side));
+            assertThrows(IOException.class, () -> resolveDebugEnabled(Map.of("debugEnabled", "true"), side));
+            assertThrows(IOException.class, () -> resolveDebugEnabled(Collections.singletonMap("debugEnabled", null), side));
+        }
     }
 }

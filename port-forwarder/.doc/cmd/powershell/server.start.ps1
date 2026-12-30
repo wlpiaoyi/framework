@@ -6,7 +6,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:FW_RESPONSE_KEYSTORE_PASSWORD = 'Demo-Response-Key-123'
     $env:FW_RESPONSE_TRUSTSTORE_PASSWORD = 'Demo-Response-Trust-123'
-    & java -jar .\response.jar
+    & java -jar .\tunnel-server.jar
     $result = $LASTEXITCODE
 } finally {
     $env:FW_RESPONSE_KEYSTORE_PASSWORD = $keyStorePassword

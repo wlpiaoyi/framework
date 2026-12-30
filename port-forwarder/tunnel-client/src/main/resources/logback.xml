@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    request 日志。outputMode=logs 时输出到控制台，并写入工作目录 .logs。
+    request 日志。outputMode=logs 时输出到控制台和 .logs，debugEnabled 可开启转发 DEBUG。
     dashboard 和 silent 关闭正常日志，ERROR 仍输出到控制台和 request-error.log。
     LOG_PATH 可覆盖日志目录。
 -->
@@ -26,7 +26,7 @@
             <charset>UTF-8</charset>
         </encoder>
         <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
-            <level>INFO</level>
+            <level>DEBUG</level>
         </filter>
     </appender>
 
@@ -47,10 +47,10 @@
         </filter>
     </appender>
 
-    <logger name="org.wlpiaoyi.framework.forwarding" level="INFO"/>
-    <logger name="org.wlpiaoyi.framework.utils.socket" level="INFO"/>
+    <logger name="org.wlpiaoyi.framework.forwarding" level="DEBUG"/>
+    <logger name="org.wlpiaoyi.framework.utils.socket" level="DEBUG"/>
 
-    <root level="INFO">
+    <root level="DEBUG">
         <appender-ref ref="console"/>
         <appender-ref ref="file_info"/>
         <appender-ref ref="file_error"/>

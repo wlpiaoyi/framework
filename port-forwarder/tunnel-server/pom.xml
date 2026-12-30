@@ -10,7 +10,7 @@
     </parent>
 
     <groupId>org.wlpiaoyi.framework.port-forwarder</groupId>
-    <artifactId>request</artifactId>
+    <artifactId>tunnel-server</artifactId>
 
     <dependencies>
         <dependency>
@@ -34,7 +34,7 @@
                     <archive>
                         <manifest>
                             <!--换成自己的主类-->
-                            <mainClass>org.wlpiaoyi.framework.forwarding.request.AppLoader</mainClass>
+                            <mainClass>org.wlpiaoyi.framework.forwarding.response.AppLoader</mainClass>
                         </manifest>
                     </archive>
                 </configuration>

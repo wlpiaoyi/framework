@@ -97,11 +97,6 @@ public class ServerReader implements IReader {
     public int read(int clientId, byte[] bytes, int len) {
         this.messageId++;
         if (this.messageId < 0) this.messageId = 1;
-        if (log.isDebugEnabled()) {
-            log.debug("[fw-req] ingress-tcp-chunk listenPort={} clientId={} seq={} chunkLen={} (0=首帧)",
-                    serverPort, clientId, this.messageId, len);
-        }
-
         // 由本地监听端口决定该会话的目标；目标地址和 Hub 地址不是同一个配置字段。
         RequestMessage message = new RequestMessage(this.messageId);
         {
@@ -140,8 +135,10 @@ public class ServerReader implements IReader {
         int bLen = message.toBytes(this.bufferCaches, 0);
         hubWriter.write(clientId, this.bufferCaches, bLen);
 
-        log.debug("[fw-req] client->hub listenPort={} clientId={} msgId={} protocol={} dataLen={} frameLen={}",
-                serverPort, clientId, message.getId(), wireProtocol, len, bLen);
+        if (log.isDebugEnabled()) {
+            log.debug("[fw-req] client->hub listenPort={} clientId={} msgId={} protocol={} dataLen={} frameLen={} initial={}",
+                    serverPort, clientId, message.getId(), wireProtocol, len, bLen, len == 0);
+        }
         return 0;
     }
 

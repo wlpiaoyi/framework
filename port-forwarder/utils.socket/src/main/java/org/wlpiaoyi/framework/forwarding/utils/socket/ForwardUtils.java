@@ -43,11 +43,12 @@ public class ForwardUtils {
     @Getter
     private static Map CONFIG_MAP = null;
     private static OutputMode outputMode = OutputMode.LOGS;
+    private static boolean debugEnabled;
 
     /**
      * 加载配置文件并应用输出模式。
      * <p>
-     * 加载配置、展开 request 的 {@code dict.include} 并校验输出模式，成功后才替换当前配置。
+     * 加载配置、展开 request 的 {@code dict.include} 并校验日志选项，成功后才替换当前配置。
      * 地址、TLS 凭据等运行参数由各模块在启动监听前校验。
      * </p>
      *
@@ -56,9 +57,17 @@ public class ForwardUtils {
     public static void loadMap(ConfigSide side) throws IOException {
         Map<?, ?> config = ForwardingConfigLoader.load(Path.of(side.path), side);
         OutputMode mode = resolveOutputMode(config, side);
+        boolean debug = resolveDebugEnabled(config, side);
         CONFIG_MAP = config;
         outputMode = mode;
+        debugEnabled = debug;
         ForwardingLogging.applyFromConfig();
+    }
+
+    static boolean resolveDebugEnabled(Map<?, ?> config, ConfigSide side) throws IOException {
+        if (!config.containsKey("debugEnabled")) return false;
+        if (config.get("debugEnabled") instanceof Boolean enabled) return enabled;
+        throw new IOException("Expected a boolean debugEnabled in " + side.path);
     }
 
     /** 未配置时保持日志输出；显式值必须合法，监控面板只在 request 端可用。 */
@@ -157,6 +166,10 @@ public class ForwardUtils {
     /** {@code logs} 为 true。{@code dashboard} 和 {@code silent} 为 false，此时只保留错误日志。 */
     public static boolean isLogEnabled() {
         return outputMode == OutputMode.LOGS;
+    }
+
+    static boolean isDebugEnabled() {
+        return debugEnabled;
     }
 
     public static boolean isDashboardEnabled() {

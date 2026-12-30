@@ -11,7 +11,7 @@
 
     <modules>
         <module>utils</module>
-        <module>lab</module>
+<!--        <module>lab</module>-->
         <module>port-forwarder</module>
 <!--        <module>datasource</module>-->
 <!--        <module>sshd</module>-->

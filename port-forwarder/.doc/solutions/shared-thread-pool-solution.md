@@ -4,26 +4,26 @@
 
 ## 方案：监听独立，转发用 Java 21 虚拟线程，连接入口限流
 
-每个监听端口使用一个独立的平台线程执行 `accept()`。入站和出站的阻塞读任务都交给本进程专用的虚拟线程执行器（`Executors.newThreadPerTaskExecutor()` 配合 `Thread.ofVirtual()`）。应用不再把读任务堆进固定线程池的等待队列，也不让提交者代跑读任务。request 和 response 都走这套调度，保留现有阻塞式 Socket API 和线上协议。
+每个监听端口使用一个独立的平台线程执行 `accept()`。入站和出站的阻塞读任务都交给本进程专用的虚拟线程执行器（`Executors.newThreadPerTaskExecutor()` 配合 `Thread.ofVirtual()`）。应用不再把读任务堆进固定线程池的等待队列，也不让提交者代跑读任务。tunnel-client 和 tunnel-server 都走这套调度，保留现有阻塞式 Socket API 和线上协议。
 
 虚拟线程降低了等待网络 I/O 的线程成本，但不会减少 socket、内存或加密开销。必须在启动任务前限制活跃连接；**满额时当场关闭新 socket，不在 accept 线程上等待名额，也不影响已建立连接**。客户端可能看到 TCP 已连通后很快关闭或复位，这属于超载时的预期行为。
 
 ## 实现
 
-1. **启动监听**：request 和 response 都使用 `utils.socket` 模块的 `ForwardingTransport`。各进程分别拥有一个转发专用执行器；request 的多个监听端口共享同一进程配额。通用 `Builder`、`SocketServer` 和 `SocketClient` 的行为不变。
+1. **启动监听**：tunnel-client 和 tunnel-server 都使用 `utils.socket` 模块的 `ForwardingTransport`。各进程分别拥有一个转发专用执行器；tunnel-client 的多个监听端口共享同一进程配额。通用 `Builder`、`SocketServer` 和 `SocketClient` 的行为不变。
 2. **接收入站**：`ForwardingTransport` 在 `accept()` 后用 `tryAcquire()` 预留会话名额。成功就登记会话、提交读任务；失败立即关 socket 并计数。读取回调、首帧处理和出站建连都在虚拟线程上进行，accept 线程不代跑。提交失败时关闭会话并归还配额。
 3. **启动出站**：两端的 `ServerReader` 都用 `Session.connect()`。在连接前预留出站名额并登记 socket，使停机或断开能关闭正在建连的 socket。出站读任务异步启动，不耽误入站任务发首帧。建连、读任务提交或写入失败时结束会话，不继续转发已丢失数据的 TCP 流。
-4. **收尾只执行一次**：会话被任一方向结束时，先关闭全部登记 socket 唤醒阻塞 I/O，再归还出站配额；等相关任务退出后归还会话配额。状态锁中不做阻塞网络 I/O，多个目标回写同一个 Hub socket 时用 `ReentrantLock` 保证帧不交错。停机时先关闭监听，再关闭会话和执行器。
+4. **收尾只执行一次**：会话被任一方向结束时，先关闭全部登记 socket 唤醒阻塞 I/O，再归还出站配额；等相关任务退出后归还会话配额。状态锁中不做阻塞网络 I/O，多个目标回写同一个 tunnel-server socket 时用 `ReentrantLock` 保证帧不交错。停机时先关闭监听，再关闭会话和执行器。
 
 ## 配置与容量
 
 - 两个配置项均可写在各自[配置文件](../configuration.md)顶层：`maxConcurrentSessions`（每进程入站会话上限，缺省取 `128`）和 `maxOutboundSockets`（每进程出站 socket 上限，缺省与会话上限相同）。两者必须是正整数，可按各侧的容量独立调整。
-- 正常的一入一出路径中，`N` 条会话每侧约有 `2N` 个已连接 socket、至多 `2N` 个读任务，另计监听 socket。response 支持同会话多目标，所有出站连接共用出站配额；额度不足会结束当前会话。启动日志显示生效的限额，出现超限时日志包含资源类型和累计拒绝数。
+- 正常的一入一出路径中，`N` 条会话每侧约有 `2N` 个已连接 socket、至多 `2N` 个读任务，另计监听 socket。tunnel-server 支持同会话多目标，所有出站连接共用出站配额；额度不足会结束当前会话。启动日志显示生效的限额，出现超限时日志包含资源类型和累计拒绝数。
 - 不通过放大旧队列或提高平台线程上限解决问题。本次未修改通用线程池配置、连接超时策略、拆包与帧格式或 TCP 半关闭语义。
 
 ## 验收
 
-本地已通过 `ForwardingTransportTest` 的 7 项回归测试，并用打包后的 request / response 验证了 128 条同时保持的加密连接、双向回包、超限拒绝和释放名额后重新接入。两项验证均将虚拟线程承载线程上限设为 2。生产容量仍以预发压测为准。
+本地已通过 `ForwardingTransportTest` 的 7 项回归测试，并用打包后的 tunnel-client / tunnel-server 验证了 128 条同时保持的加密连接、双向回包、超限拒绝和释放名额后重新接入。两项验证均将虚拟线程承载线程上限设为 2。生产容量仍以预发压测为准。
 
 - 两端分别用本地测试目标建立并保持超过旧排队区间的并发连接（例如 64 条），逐条验证首包和双向数据；再在限额内建立新连接，确认首包不会因其他空闲长连接一直等待。
 - 把上限设为较小值，先占满再发起新连接。新连接应快速结束，监听仍继续工作，原有连接能正常转发。释放一个名额后，应能立即接受并处理一条新会话。

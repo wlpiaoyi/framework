@@ -2,6 +2,7 @@
   "host1": "aig.portfoword.com:30010",
   "host": "192.168.100.107:30010",
   "outputMode": "logs",
+  "debugEnabled": false,
   "logEnabledDesc": [
     "outputMode = logs：输出日志（默认）。",
     "outputMode = dashboard：关闭正常日志，显示转发监控面板；错误日志仍输出。",

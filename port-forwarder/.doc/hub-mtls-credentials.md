@@ -1,8 +1,8 @@
-# Hub 双向 TLS：生成证书和密码
+# tunnel-server 双向 TLS：生成证书和密码
 
-本文使用 JDK 21 自带的 `keytool`，为一组 request 和 Hub（response）分别生成自签名证书，两端只信任对方的证书。不需要先搭建 CA；如果有多台 request，可以改用专用于客户端认证的 CA，并为每台 request 单独签发证书。
+本文使用 JDK 21 自带的 `keytool`，为一组 tunnel-client 和 tunnel-server 分别生成自签名证书，两端只信任对方的证书。不需要先搭建 CA；如果有多台 tunnel-client，可以改用专用于客户端认证的 CA，并为每台 tunnel-client 单独签发证书。
 
-以下命令使用 PowerShell。`$TlsDir` 是生成目录：`'tls'` 表示当前目录下的 `tls`，而仓库配置示例从仓库根目录读取 `fw_config/forwarding/tls/`。部署时让生成目录与配置一致；不要覆盖正在使用的凭据。仓库示例使用 `tls-v2`，只需要 TLS 凭据，不需要旧的帧加密密钥。兼容旧协议时，TLS 凭据不能用作 `publicKey` / `privateKey`。
+以下命令使用 PowerShell。`$TlsDir` 是生成目录：`'tls'` 表示当前目录下的 `tls`，而仓库配置示例从仓库根目录读取 `fw_config/forwarding/tls/`。部署时让生成目录与配置一致；不要覆盖正在使用的凭据。仓库示例使用 `tls-v2`，只需要 TLS 凭据。兼容旧协议时，TLS 凭据仍用于通道保护，不能当作 `publicKey` / `privateKey`。
 
 ## 1. 生成密码
 
@@ -38,7 +38,7 @@ $env:FW_RESPONSE_TRUSTSTORE_PASSWORD = New-StorePassword
 "FW_RESPONSE_TRUSTSTORE_PASSWORD=$env:FW_RESPONSE_TRUSTSTORE_PASSWORD"
 ```
 
-只调试 response 时，复制最后两个值到 IDE 的环境变量即可。如果等号后为空，说明当前终端没有保存该值；请找回原密码，不要再生成密码去打开已有 `.p12`。不要分享或提交终端输出。
+只调试 tunnel-server 时，复制最后两个值到 IDE 的环境变量即可。如果等号后为空，说明当前终端没有保存该值；请找回原密码，不要再生成密码去打开已有 `.p12`。不要分享或提交终端输出。
 
 ## Demo：用自定义密码生成本地测试凭据
 
@@ -54,9 +54,9 @@ $env:FW_RESPONSE_KEYSTORE_PASSWORD   = 'Nfi*&ad457FGqi'
 $env:FW_RESPONSE_TRUSTSTORE_PASSWORD = 'Rifj$h*3fUzmY90'
 ```
 
-接着执行第 2 节的 **request** 生成命令和第 3 节的导出及导入命令。不要重新执行第 1 节，也不用再生成 Hub 证书。四个 `.p12` 都在 `$TlsDir`；要用它们做本机联调，将两端 JSON 中的证书库路径指向该目录，request 的 `host` 使用 `127.0.0.1:8282`。在设置了变量的 PowerShell 中用 `Start-Process` 分别启动两个 JAR，或在 IDE 的两个运行配置中分别填入对应变量。
+接着执行第 2 节的 **tunnel-client** 生成命令和第 3 节的导出及导入命令。不要重新执行第 1 节，也不用再生成 tunnel-server 证书。四个 `.p12` 都在 `$TlsDir`；要用它们做本机联调，将两端 JSON 中的证书库路径指向该目录，`request.json` 的 `host` 使用 `127.0.0.1:8282`。在设置了变量的 PowerShell 中用 `Start-Process` 分别启动两个 JAR，或在 IDE 的两个运行配置中分别填入对应变量。
 
-**如果 `.p12` 已经生成，只是在 Debug 时缺少环境变量，不用重新生成。** 在 IntelliJ IDEA 打开 **Run → Edit Configurations → response → Environment variables**。若两个文件都是用上述 Demo 密码生成的，填写两条：
+**如果 `.p12` 已经生成，只是在 Debug 时缺少环境变量，不用重新生成。** 在 IntelliJ IDEA 打开 tunnel-server 的运行配置，进入 Environment variables。若两个文件都是用上述 Demo 密码生成的，填写两条：
 
 ```text
 FW_RESPONSE_KEYSTORE_PASSWORD=Nfi*&ad457FGqi
@@ -74,7 +74,7 @@ FW_RESPONSE_TRUSTSTORE_PASSWORD=Rifj$h*3fUzmY90
 
 ## 2. 生成两端私钥和证书
 
-Hub 证书的 SAN 取 `request.json` 中 `host` 的主机部分，不含端口。下面以 `aig.portfoword.com:30010` 为例。同机测试时，若 `host` 改为 `127.0.0.1:8282`，将 Hub 证书的 `SAN=dns:aig.portfoword.com` 改为 `SAN=ip:127.0.0.1`。程序读取的是 `host`，不是 `host1`。
+tunnel-server 证书的 SAN 取 `request.json` 中 `host` 的主机部分，不含端口。下面以 `aig.portfoword.com:30010` 为例。同机测试时，若 `host` 改为 `127.0.0.1:8282`，将 tunnel-server 证书的 `SAN=dns:aig.portfoword.com` 改为 `SAN=ip:127.0.0.1`。程序读取的是 `host`，不是 `host1`。
 
 ```powershell
 keytool -genkeypair -alias hub -keyalg EC -groupname secp256r1 -validity 3650 `
@@ -110,20 +110,20 @@ keytool -importcert -noprompt -alias request -file "$TlsDir/request.crt" `
 
 ## 4. 部署和检查
 
-- **request**：部署 `request.p12` 和 `request-trust.p12`，为进程注入 `FW_REQUEST_KEYSTORE_PASSWORD`、`FW_REQUEST_TRUSTSTORE_PASSWORD`。
-- **Hub**：部署 `response.p12` 和 `response-trust.p12`，为进程注入 `FW_RESPONSE_KEYSTORE_PASSWORD`、`FW_RESPONSE_TRUSTSTORE_PASSWORD`。
-- 文件路径相对于进程工作目录。跨机器部署时，确认 Hub 的 `bindAddress` 不是仅本机可用的 `127.0.0.1`，实际对外 TCP 地址和端口也要与 `request.json` 的 `host` 对应。
-- 启动两端后，用本地转发端口验证请求和回包。若报证书名称不匹配，核对 `host` 与 Hub 证书的 SAN；若密钥库无法打开，核对工作目录、文件路径和对应的密码变量。
+- **tunnel-client**：部署 `request.p12` 和 `request-trust.p12`，为进程注入 `FW_REQUEST_KEYSTORE_PASSWORD`、`FW_REQUEST_TRUSTSTORE_PASSWORD`。
+- **tunnel-server**：部署 `response.p12` 和 `response-trust.p12`，为进程注入 `FW_RESPONSE_KEYSTORE_PASSWORD`、`FW_RESPONSE_TRUSTSTORE_PASSWORD`。
+- 文件路径相对于进程工作目录。跨机器部署时，确认 tunnel-server 的 `bindAddress` 能被 tunnel-client 访问，实际对外 TCP 地址和端口也要与 `request.json` 的 `host` 对应。
+- 启动两端后，用本地转发端口验证请求和回包。若报证书名称不匹配，核对 `host` 与 tunnel-server 证书的 SAN；若密钥库无法打开，核对工作目录、文件路径和对应的密码变量。
 
-### 用 PowerShell 脚本启动 response（Windows）
+### 用 PowerShell 脚本启动 tunnel-server（Windows）
 
-把 [server.start.ps1](cmd/powershell/server.start.ps1)、`response.jar` 和 `fw_config` 放在同一目录，在 PowerShell 中执行 `.\server.start.ps1`。脚本使用下面示例中的两个 Demo 密码，适用于用相同密码生成的测试证书。
+把 [server.start.ps1](cmd/powershell/server.start.ps1)、`tunnel-server.jar` 和 `fw_config` 放在同一目录，在 PowerShell 中执行 `.\server.start.ps1`。脚本使用下面示例中的两个 Demo 密码，适用于用相同密码生成的测试证书。
 
-容器部署见 [用 Docker Compose 启动 response](response-docker-compose.md)。
+容器部署见 [用 Docker Compose 启动 tunnel-server](tunnel-server-docker-compose.md)。
 
-### 用 PowerShell 脚本启动 request（Windows）
+### 用 PowerShell 脚本启动 tunnel-client（Windows）
 
-把所需脚本、`request-1.0.2-JDK21.jar` 和 `fw_config` 放在同一目录。两个脚本都使用下面示例中的 request Demo 密码。
+把所需脚本、`tunnel-client-1.0.2-JDK21.jar` 和 `fw_config` 放在同一目录。两个脚本都使用下面示例中的 tunnel-client Demo 密码。
 
 - 日志模式：将 `request.json` 的 `outputMode` 设置为 `logs`，执行 [`.\client.start-log.ps1`](cmd/powershell/client.start-log.ps1)。
 - 监控面板：将 `request.json` 的 `outputMode` 设置为 `dashboard`，执行 [`.\client.start-display.ps1`](cmd/powershell/client.start-display.ps1)。
@@ -132,20 +132,20 @@ keytool -importcert -noprompt -alias request -file "$TlsDir/request.crt" `
 
 在**包含 `fw_config` 的目录**打开 PowerShell，把环境变量和 `java -jar` 放在同一条命令中。下面使用 Demo 密码，把 JAR 路径和密码换成实际值。
 
-启动 response（Hub）：
+启动 tunnel-server：
 
 ```powershell
-$env:FW_RESPONSE_KEYSTORE_PASSWORD='Nfi*&ad457FGqi'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='Rifj$h*3fUzmY90'; java -jar .\response.jar
+$env:FW_RESPONSE_KEYSTORE_PASSWORD='Nfi*&ad457FGqi'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='Rifj$h*3fUzmY90'; java -jar .\tunnel-server.jar
 FW_RESPONSE_KEYSTORE_PASSWORD=Nfi*&ad457FGqi; FW_RESPONSE_TRUSTSTORE_PASSWORD=Rifj$h*3fUzmY90
 ```
 
-另开一个 PowerShell，在包含 request 配置的工作目录启动 request：
+另开一个 PowerShell，在包含 tunnel-client 配置的工作目录启动 tunnel-client：
 
 ```powershell
-$env:FW_REQUEST_KEYSTORE_PASSWORD='H#HFI127%#jdg'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='hfIW&46vdREfLO'; java -jar .\request.jar
+$env:FW_REQUEST_KEYSTORE_PASSWORD='H#HFI127%#jdg'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='hfIW&46vdREfLO'; java -jar .\tunnel-client.jar
 FW_REQUEST_KEYSTORE_PASSWORD=H#HFI127%#jdg; FW_REQUEST_TRUSTSTORE_PASSWORD=hfIW&46vdREfLO
 ```
 
 每条命令的两个密码必须分别与该端的 `keyStore`、`trustStore` 文件匹配。Java 会继承当前 PowerShell 设置的环境变量，无需传 `-D`；配置文件的 `keyStorePasswordEnv` 和 `trustStorePasswordEnv` 仍然只填变量名。配置和证书的相对路径按**当前工作目录**解析，不按 JAR 所在目录解析。
 
-完整配置字段见 [port-forwarder 配置](configuration.md#hub-双向-tls)。
+完整配置字段见 [port-forwarder 配置](configuration.md#tunnel-server-双向-tls)。

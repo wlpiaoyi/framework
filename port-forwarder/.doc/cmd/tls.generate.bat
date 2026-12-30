@@ -108,15 +108,15 @@ keytool -importcert -noprompt -alias request -file "%TlsDir%\request.crt" -store
 if errorlevel 1 goto :fail
 
 echo Created demo TLS files in %CD%\%TlsDir%
-echo Hub host: %HubHost%
-echo Hub SAN:  %HubSan%
+echo tunnel-server host: %HubHost%
+echo tunnel-server SAN:  %HubSan%
 echo Validity: %ValidityDays% days
-echo response: response.p12 response-trust.p12
-echo request:  request.p12 request-trust.p12
+echo tunnel-server: response.p12 response-trust.p12
+echo tunnel-client:  request.p12 request-trust.p12
 echo Public certificates: response.crt request.crt
 echo.
-set "COPY_RESPONSE_START=$env:FW_RESPONSE_KEYSTORE_PASSWORD='!FW_RESPONSE_KEYSTORE_PASSWORD!'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='!FW_RESPONSE_TRUSTSTORE_PASSWORD!'; java -jar .\response.jar"
-set "COPY_REQUEST_START=$env:FW_REQUEST_KEYSTORE_PASSWORD='!FW_REQUEST_KEYSTORE_PASSWORD!'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='!FW_REQUEST_TRUSTSTORE_PASSWORD!'; java -jar .\request.jar"
+set "COPY_RESPONSE_START=$env:FW_RESPONSE_KEYSTORE_PASSWORD='!FW_RESPONSE_KEYSTORE_PASSWORD!'; $env:FW_RESPONSE_TRUSTSTORE_PASSWORD='!FW_RESPONSE_TRUSTSTORE_PASSWORD!'; java -jar .\tunnel-server.jar"
+set "COPY_REQUEST_START=$env:FW_REQUEST_KEYSTORE_PASSWORD='!FW_REQUEST_KEYSTORE_PASSWORD!'; $env:FW_REQUEST_TRUSTSTORE_PASSWORD='!FW_REQUEST_TRUSTSTORE_PASSWORD!'; java -jar .\tunnel-client.jar"
 set "COPY_REQUEST_ENV=FW_REQUEST_KEYSTORE_PASSWORD=!FW_REQUEST_KEYSTORE_PASSWORD!; FW_REQUEST_TRUSTSTORE_PASSWORD=!FW_REQUEST_TRUSTSTORE_PASSWORD!"
 set "COPY_RESPONSE_ENV=FW_RESPONSE_KEYSTORE_PASSWORD=!FW_RESPONSE_KEYSTORE_PASSWORD!; FW_RESPONSE_TRUSTSTORE_PASSWORD=!FW_RESPONSE_TRUSTSTORE_PASSWORD!"
 powershell -NoProfile -Command "Write-Host ''; Write-Host '==================== copy ====================' -ForegroundColor Cyan; Write-Host $env:COPY_RESPONSE_START -ForegroundColor Yellow; Write-Host $env:COPY_REQUEST_START -ForegroundColor Yellow; Write-Host $env:COPY_REQUEST_ENV -ForegroundColor Yellow; Write-Host $env:COPY_RESPONSE_ENV -ForegroundColor Yellow; Write-Host '==============================================' -ForegroundColor Cyan; Write-Host ''"

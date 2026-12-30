@@ -83,8 +83,10 @@ public class ClientReader implements IReader {
         message.toBytes(this.bufferCaches, 0);
         this.serverWriter.write(clientId, this.bufferCaches, message.getLen());
 
-        log.debug("[fw-res] target->request clientId={} msgId={} protocol={} frameLen={} payloadLen={}",
-                clientId, message.getId(), wireProtocol, message.getLen(), message.getData().length);
+        if (log.isDebugEnabled()) {
+            log.debug("[fw-res] target->request clientId={} msgId={} protocol={} frameLen={} dataLen={} payloadLen={}",
+                    clientId, message.getId(), wireProtocol, message.getLen(), readLen, message.getData().length);
+        }
         return 0;
     }
 

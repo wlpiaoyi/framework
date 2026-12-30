@@ -78,7 +78,6 @@ public class ServerReader implements IReader {
     @Override
     public int read(int clientId, byte[] readBytes, int readLen) {
         if (readLen == 0) return 0;
-        log.debug("[fw-res] peer-read clientId={} chunkLen={}", clientId, readLen);
         int off = this.read(clientId, readBytes, 0, readLen);
         while (off > 0) {
             off = this.read(clientId, readBytes, off, readLen);
@@ -155,14 +154,11 @@ public class ServerReader implements IReader {
         try {
             this.messageId++;
             if (this.messageId < 0) this.messageId = 1;
-            if (log.isDebugEnabled()) {
-                log.debug("[fw-res] hub-tcp-assemble clientId={} slice=[{}, {}) readCallLen={}", clientId, off, len, len);
-            }
             // 粘包处理
             cOff = this.bufferCaches.loadIfNeed(bytes, off, len);
             if (cOff == -1) {
-                if (log.isTraceEnabled()) {
-                    log.trace("[fw-res] hub tcp chunk clientId={} frame-incomplete bytesThisCall={}", clientId, len - off);
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-res] request frame-incomplete clientId={} chunkBytes={}", clientId, len - off);
                 }
                 return 0;
             }
@@ -174,8 +170,10 @@ public class ServerReader implements IReader {
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
 
             byte[] payload = message.getData();
-            log.debug("[fw-res] request-parsed clientId={} wireMsgId={} protocol={} frameLen={} payloadLen={}",
-                    clientId, message.getId(), wireProtocol, frameLength, payload == null ? 0 : payload.length);
+            if (log.isDebugEnabled()) {
+                log.debug("[fw-res] request-parsed clientId={} msgId={} protocol={} frameLen={} payloadLen={}",
+                        clientId, message.getId(), wireProtocol, frameLength, payload == null ? 0 : payload.length);
+            }
 
             // 即使没有载荷也要建立目标连接：空首帧允许由目标先发送业务数据。
             IWriter targetWriter = this.getTargetWriter(clientId, message.getHost(), message.getPort());
@@ -185,6 +183,10 @@ public class ServerReader implements IReader {
                 var data = wireProtocol == ForwardingWireProtocol.TLS_V2
                         ? payload : SecurityUtils.getSecurity().decrypt(payload, 0, payload.length);
                 targetWriter.write(clientId, data, data.length);
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-res] request->target clientId={} msgId={} dataLen={}",
+                            clientId, message.getId(), data.length);
+                }
             }
             return cOff;
         } finally {

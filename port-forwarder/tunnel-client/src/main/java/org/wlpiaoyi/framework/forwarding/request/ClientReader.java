@@ -131,15 +131,12 @@ public class ClientReader implements IReader {
         try {
             this.messageId++;
             if (this.messageId < 0) this.messageId = 1;
-            if (log.isDebugEnabled()) {
-                log.debug("[fw-req] hub-tcp-assemble clientId={} slice=[{}, {}) of readCallLen={}", clientId, off, len, len);
-            }
-
             // 粘包处理：尝试组装完整帧
             cOff = this.bufferCaches.loadIfNeed(bytes, off, len);
             if (cOff == -1) {
-                if (log.isTraceEnabled()) {
-                    log.trace("[fw-req] hub->client frame-incomplete clientId={} bytesThisCall={}", clientId, len - off);
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-req] hub->client frame-incomplete listenPort={} clientId={} chunkBytes={}",
+                            listenPort, clientId, len - off);
                 }
                 return 0;
             }
@@ -152,8 +149,10 @@ public class ClientReader implements IReader {
 
             byte[] payload = message.getData();
             if (payload == null || payload.length == 0) {
-                log.debug("[fw-req] hub->client empty-payload clientId={} wireMsgId={} wireDeclaredLen={} (no write to browser)",
-                        clientId, message.getId(), message.getLen());
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-req] hub->client empty-payload listenPort={} clientId={} msgId={} frameLen={}",
+                            listenPort, clientId, message.getId(), frameLength);
+                }
                 return cOff;
             }
 
@@ -162,8 +161,10 @@ public class ClientReader implements IReader {
             ForwardingPortStats.addBytesDown(listenPort, data.length);
             this.serverWriter.write(clientId, data, data.length);
 
-            log.debug("[fw-req] hub->client delivered clientId={} respMsgId={} protocol={} frameLen={} dataLen={}",
-                    clientId, message.getId(), wireProtocol, frameLength, data.length);
+            if (log.isDebugEnabled()) {
+                log.debug("[fw-req] hub->client delivered listenPort={} clientId={} msgId={} protocol={} frameLen={} dataLen={}",
+                        listenPort, clientId, message.getId(), wireProtocol, frameLength, data.length);
+            }
             return cOff;
         } finally {
             // 若已处理完一帧，重置缓冲区准备接收下一帧

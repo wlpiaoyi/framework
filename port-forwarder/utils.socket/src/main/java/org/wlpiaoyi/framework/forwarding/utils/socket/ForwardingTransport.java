@@ -1,6 +1,7 @@
 package org.wlpiaoyi.framework.forwarding.utils.socket;
 
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.wlpiaoyi.framework.utils.MapUtils;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
@@ -14,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.SocketTimeoutException;
 import java.util.HashSet;
 import java.util.List;
@@ -168,7 +170,7 @@ public final class ForwardingTransport implements AutoCloseable {
                     continue;
                 }
                 try {
-                    session.startTask(() -> {
+                    session.startTask("inbound-task-ended", () -> {
                         try {
                             // 先验证 TLS 和隧道协议，再创建应用 reader；认证失败不会交付业务帧。
                             if (tls != null) {
@@ -177,18 +179,22 @@ public final class ForwardingTransport implements AutoCloseable {
                                 verifyTunnel(secureSocket, tls, session.id);
                             }
                             socket.setSoTimeout(timeoutMillis);
-                            IWriter writer = new SocketWriter(socket);
-                            read(socket, session.id, readerFactory.apply(session, writer), writer, tls == null);
+                            var writer = new SocketWriter(socket, session, "inbound");
+                            if (log.isDebugEnabled()) writer.debugOpen(timeoutMillis);
+                            read(readerFactory.apply(session, writer), writer, tls == null);
                         } catch (IOException e) {
                             // 监听继续运行；当前任务的 finally 会关闭会话并归还配额。
-                            log.debug("[fw-socket] admission failed clientId={} cause={}",
-                                    session.id, e.getClass().getSimpleName());
+                            if (log.isDebugEnabled()) {
+                                log.debug("[fw-socket] admission-failed listenPort={} clientId={} local={} remote={} cause={}",
+                                        session.listenPort, session.id, socket.getLocalSocketAddress(),
+                                        socket.getRemoteSocketAddress(), e.getClass().getSimpleName());
+                            }
                         }
                     });
                 } catch (RejectedExecutionException e) {
-                    session.close();
+                    session.close("inbound-task-rejected");
                 } catch (RuntimeException | Error e) {
-                    session.close();
+                    session.close("inbound-task-start-failed");
                     throw e;
                 }
             }
@@ -288,7 +294,7 @@ public final class ForwardingTransport implements AutoCloseable {
         }
         // 锁内先阻止新连接登记；锁外关闭 socket，让阻塞中的 accept/read 退出。
         listenerSnapshot.forEach(ForwardingTransport::closeSocket);
-        sessionSnapshot.forEach(Session::close);
+        sessionSnapshot.forEach(session -> session.close("transport-shutdown"));
         handshakeDeadlines.shutdownNow();
         io.shutdown();
     }
@@ -299,6 +305,7 @@ public final class ForwardingTransport implements AutoCloseable {
      */
     public final class Session implements AutoCloseable {
         private final Socket inbound;
+        private final int listenPort;
         private final int id;
         private final Set<Socket> outbound = new HashSet<>();
         private int tasks;
@@ -307,6 +314,7 @@ public final class ForwardingTransport implements AutoCloseable {
 
         private Session(Socket inbound, int id) {
             this.inbound = inbound;
+            this.listenPort = inbound.getLocalPort();
             this.id = id;
         }
 
@@ -324,11 +332,12 @@ public final class ForwardingTransport implements AutoCloseable {
             // 先占用配额再创建 socket；配额不足只终止当前会话，不影响其他会话。
             if (!outboundSlots.tryAcquire()) {
                 recordRejection(rejectedOutbound, "outbound", inbound.getLocalPort());
-                close();
+                close("outbound-limit");
                 throw new IOException("Outbound connection limit reached");
             }
             Socket socket = null;
             boolean registered = false;
+            String phase = "socket-setup";
             try {
                 socket = tls == null ? new Socket() : tls.newClientSocket();
                 synchronized (this) {
@@ -337,8 +346,19 @@ public final class ForwardingTransport implements AutoCloseable {
                     outbound.add(socket);
                     registered = true;
                 }
-                socket.connect(new InetSocketAddress(host, port), tls == null ? 0 : tls.connectTimeoutMillis);
+                phase = "tcp-connect";
+                int connectTimeout = tls == null ? 0 : tls.connectTimeoutMillis;
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-socket] connect-start listenPort={} clientId={} host={} port={} tls={} timeoutMs={}",
+                            listenPort, id, host, port, tls != null, connectTimeout);
+                }
+                socket.connect(new InetSocketAddress(host, port), connectTimeout);
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-socket] tcp-connected listenPort={} clientId={} local={} remote={}",
+                            listenPort, id, socket.getLocalSocketAddress(), socket.getRemoteSocketAddress());
+                }
                 if (tls != null) {
+                    phase = "tls-handshake";
                     var secureSocket = (SSLSocket) socket;
                     handshake(secureSocket, tls.handshakeTimeoutMillis);
                     ForwardingTls.requireServerSan(secureSocket, host);
@@ -346,22 +366,27 @@ public final class ForwardingTransport implements AutoCloseable {
                     // 握手读超时只服务于握手阶段，不能沿用到已建立的 Hub 回读链路。
                     socket.setSoTimeout(0);
                 }
-                IWriter writer = new SocketWriter(socket);
-                Socket connected = socket;
-                startTask(() -> read(connected, id, reader, writer, false));
+                phase = "outbound-reader-setup";
+                var writer = new SocketWriter(socket, this, "outbound");
+                if (log.isDebugEnabled()) writer.debugOpen(0);
+                startTask("outbound-task-ended", () -> read(reader, writer, false));
                 return writer;
             } catch (IOException | RuntimeException | Error e) {
+                if (log.isDebugEnabled()) {
+                    log.debug("[fw-socket] connect-failed listenPort={} clientId={} host={} port={} phase={} cause={}",
+                            listenPort, id, host, port, phase, e.getClass().getSimpleName());
+                }
                 // 登记前由当前方法回收；登记后统一交给 Session.close()，避免同一许可被释放两次。
                 if (!registered) {
                     closeSocket(socket);
                     outboundSlots.release();
                 }
-                close();
+                close("outbound-connect-failed");
                 throw e;
             }
         }
 
-        private synchronized void startTask(Runnable task) {
+        private synchronized void startTask(String closeReason, Runnable task) {
             if (closing) throw new RejectedExecutionException("Forwarding session is closed");
             // 必须先记账：任务提交后可能立刻执行并退出。
             tasks++;
@@ -370,7 +395,7 @@ public final class ForwardingTransport implements AutoCloseable {
                     try {
                         task.run();
                     } finally {
-                        close();
+                        close(closeReason);
                         synchronized (this) {
                             tasks--;
                             releaseIfFinished();
@@ -385,12 +410,20 @@ public final class ForwardingTransport implements AutoCloseable {
 
         @Override
         public void close() {
+            close("explicit");
+        }
+
+        private void close(String reason) {
             List<Socket> sockets;
             synchronized (this) {
                 if (closing) return;
                 closing = true;
                 sockets = List.copyOf(outbound);
                 outbound.clear();
+            }
+            if (log.isDebugEnabled()) {
+                log.debug("[fw-socket] session-close listenPort={} clientId={} peer={} reason={} outboundCount={}",
+                        listenPort, id, inbound.getRemoteSocketAddress(), reason, sockets.size());
             }
             closeSocket(inbound);
             sockets.forEach(ForwardingTransport::closeSocket);
@@ -410,27 +443,43 @@ public final class ForwardingTransport implements AutoCloseable {
         }
     }
 
-    private static void read(Socket socket, int id, IReader reader, IWriter writer, boolean initialRead) {
+    private static void read(IReader reader, SocketWriter channel, boolean initialRead) {
+        Socket socket = channel.socket;
         if (reader == null || socket.isClosed()) return;
+        int id = channel.clientId;
         boolean began = false;
+        String outcome = "reader-aborted";
         try {
             var input = socket.getInputStream();
             began = true;
-            if (reader.begin(id, writer.getServerHost(), writer.getServerPort()) == -1) return;
+            if (reader.begin(id, channel.getServerHost(), channel.getServerPort()) == -1) {
+                outcome = "begin-rejected";
+                return;
+            }
             byte[] buffer = new byte[ForwardUtils.BUFF_CACHE_SIZE];
             // 非 TLS 入站监听可先发出长度为 0 的合成回调；不是 socket EOF。
             // request 借它发送空首帧，使实际目标可以先于本地客户端发送数据。
-            if (initialRead && reader.read(id, buffer, 0) == -1) return;
-            for (int length; (length = input.read(buffer)) != -1; ) {
-                if (reader.read(id, buffer, length) == -1) return;
+            if (initialRead && reader.read(id, buffer, 0) == -1) {
+                outcome = "initial-callback-stopped";
+                return;
             }
+            for (int length; (length = input.read(buffer)) != -1; ) {
+                if (log.isDebugEnabled()) channel.debug("socket-rx", length, null);
+                if (reader.read(id, buffer, length) == -1) {
+                    outcome = "read-callback-stopped";
+                    return;
+                }
+            }
+            outcome = "eof";
         } catch (Exception e) {
+            outcome = e.getClass().getSimpleName();
             if (began) {
                 reader.error(id, e);
             } else if (!SocketQuietErrors.isBenignClose(e)) {
                 log.debug("[fw-socket] reader setup failed clientId={}", id, e);
             }
         } finally {
+            if (log.isDebugEnabled()) channel.debug("read-end", -1, outcome);
             if (began) reader.end(id);
         }
     }
@@ -445,14 +494,49 @@ public final class ForwardingTransport implements AutoCloseable {
     }
 
     private static final class SocketWriter implements IWriter {
+        private static final String CHANNEL_EVENT = "[fw-socket] {} listenPort={} clientId={} leg={} local={} remote={}";
+
         private final Socket socket;
         private final OutputStream output;
+        private final int listenPort;
+        private final int clientId;
+        private final String leg;
+        // 关闭后 Socket 可能不再返回本地地址；保留打开时的地址用于两端日志关联。
+        private final SocketAddress local;
+        private final SocketAddress remote;
         // 多个目标读任务可能共用同一个回程 writer；每次写入持锁，保证不同帧的字节不交错。
         private final ReentrantLock writeLock = new ReentrantLock();
 
-        private SocketWriter(Socket socket) throws IOException {
+        private SocketWriter(Socket socket, Session session, String leg) throws IOException {
             this.socket = socket;
             this.output = socket.getOutputStream();
+            this.listenPort = session.listenPort;
+            this.clientId = session.id;
+            this.leg = leg;
+            boolean debug = log.isDebugEnabled();
+            this.local = debug ? socket.getLocalSocketAddress() : null;
+            this.remote = debug ? socket.getRemoteSocketAddress() : null;
+        }
+
+        private LoggingEventBuilder channelEvent(String event) {
+            return log.atDebug()
+                    .addArgument(event).addArgument(listenPort).addArgument(clientId).addArgument(leg)
+                    .addArgument(local).addArgument(remote);
+        }
+
+        private void debugOpen(int timeoutMillis) {
+            channelEvent("channel-open").addArgument(timeoutMillis).log(CHANNEL_EVENT + " readTimeoutMs={}");
+        }
+
+        private void debug(String event, int bytes, String reason) {
+            var entry = channelEvent(event);
+            if (reason == null) {
+                entry.addArgument(bytes).log(CHANNEL_EVENT + " bytes={}");
+            } else if (bytes < 0) {
+                entry.addArgument(reason).log(CHANNEL_EVENT + " reason={}");
+            } else {
+                entry.addArgument(bytes).addArgument(reason).log(CHANNEL_EVENT + " bytes={} reason={}");
+            }
         }
 
         @Override
@@ -461,10 +545,12 @@ public final class ForwardingTransport implements AutoCloseable {
             try {
                 output.write(bytes, 0, length);
             } catch (IOException e) {
+                if (log.isDebugEnabled()) debug("socket-tx-failed", length, e.getClass().getSimpleName());
                 throw new UncheckedIOException(e);
             } finally {
                 writeLock.unlock();
             }
+            if (log.isDebugEnabled()) debug("socket-tx", length, null);
         }
 
         @Override
