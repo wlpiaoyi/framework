@@ -16,12 +16,20 @@
         <module>tunnel-server</module>
         <module>tunnel-client</module>
         <module>utils.socket</module>
+        <module>proxy-protocol</module>
+        <module>proxy-server</module>
+        <module>proxy-client</module>
     </modules>
     <dependencyManagement>
         <dependencies>
             <dependency>
                 <groupId>org.wlpiaoyi.framework.port-forwarder</groupId>
                 <artifactId>utils.socket</artifactId>
+                <version>1.0.2-JDK21</version>
+            </dependency>
+            <dependency>
+                <groupId>org.wlpiaoyi.framework.port-forwarder</groupId>
+                <artifactId>proxy-protocol</artifactId>
                 <version>1.0.2-JDK21</version>
             </dependency>
         </dependencies>

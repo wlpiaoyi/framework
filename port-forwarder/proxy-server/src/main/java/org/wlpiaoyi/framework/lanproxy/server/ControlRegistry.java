@@ -1,0 +1,31 @@
+package org.wlpiaoyi.framework.lanproxy.server;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 记录当前在线的控制连接。同一 {@code clientId} 只保留先登记成功的那条。
+ * 登记和注销可被多条接入虚拟线程并发调用。
+ */
+final class ControlRegistry {
+    private final ConcurrentHashMap<String, ControlSession> online = new ConcurrentHashMap<>();
+
+    /**
+     * 尝试登记。
+     *
+     * @return 该 {@code clientId} 原先不在线时返回 {@code true}；已在线则返回 {@code false}，已有连接保持不变
+     */
+    boolean tryRegister(String clientId, ControlSession session) {
+        return online.putIfAbsent(clientId, session) == null;
+    }
+
+    /**
+     * 仅当登记的仍是这条会话时才移除，避免后到的失败连接误删先上线的会话。
+     */
+    void unregister(String clientId, ControlSession session) {
+        online.remove(clientId, session);
+    }
+
+    boolean isOnline(String clientId) {
+        return online.containsKey(clientId);
+    }
+}

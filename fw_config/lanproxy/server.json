@@ -1,0 +1,18 @@
+{
+  "bindAddress": "0.0.0.0",
+  "port": 4900,
+  "admin": {
+    "bindAddress": "127.0.0.1",
+    "port": 8090,
+    "username": "admin",
+    "passwordEnv": "LANPROXY_ADMIN_PASSWORD"
+  },
+  "tls": {
+    "keyStore": "fw_config/lanproxy/tls/server.p12",
+    "keyStorePasswordEnv": "LANPROXY_SERVER_KEYSTORE_PASSWORD",
+    "handshakeTimeoutMillis": 5000
+  },
+  "dataFile": "fw_config/lanproxy/clients",
+  "maxConcurrentSessions": 128,
+  "timeOut": 60
+}

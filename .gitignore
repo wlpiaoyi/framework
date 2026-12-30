@@ -59,3 +59,7 @@ logs/
 fw_config/forwarding/tls-prod/
 port-forwarder/tunnel-server/target/
 port-forwarder/tunnel-client/target
+port-forwarder/proxy-protocol/target/
+port-forwarder/proxy-server/target/
+port-forwarder/proxy-client/target/
+fw_config/lanproxy/tls/

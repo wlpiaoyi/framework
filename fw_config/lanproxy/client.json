@@ -1,0 +1,12 @@
+{
+  "clientId": "office-a",
+  "token": "dev-office-a-token",
+  "serverHost": "127.0.0.1",
+  "serverPort": 4900,
+  "tls": {
+    "trustStore": "fw_config/lanproxy/tls/client-trust.p12",
+    "trustStorePasswordEnv": "LANPROXY_CLIENT_TRUSTSTORE_PASSWORD",
+    "connectTimeoutMillis": 5000,
+    "handshakeTimeoutMillis": 5000
+  }
+}
