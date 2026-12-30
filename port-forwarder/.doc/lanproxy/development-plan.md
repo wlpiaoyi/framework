@@ -125,8 +125,8 @@ C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd
 | 2 | TLS 接入与 token 校验 | 正确 token 能上线，错误 token 被拒绝 | 通过 |
 | 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 通过 |
 | 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 通过 |
-| 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 待验证 |
-| 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 未开始 |
+| 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 通过 |
+| 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 待验证 |
 | 7 | Web 管理台 | 浏览器里能完成登录、客户端、映射、统计 | 未开始 |
 | 8 | 配额、日志与收尾验收 | 超限拒绝、日志无敏感信息，整条链路可交付 | 未开始 |
 
@@ -664,17 +664,17 @@ curl.exe http://127.0.0.1:18082/
 
 ### 阶段 5 结果
 
-记录时间：2026-12-30。状态：**待验证**。确认前不进入阶段 6。
+记录时间：2026-12-30。状态：**通过**。你已确认本阶段通过。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 两个客户端映射不同内网服务 | `office-a` 使用当前 `office-a.json` 映射；`home-pc` 为 `18082 -> 127.0.0.1:18083` | 待你确认 |
-| 2 | `clients/` 下两份 JSON | 已有 `office-a.json`、`home-pc.json` | 待你确认 |
-| 3 | 两路转发互不串线 | 两客户端同时 `client-online`；`curl http://127.0.0.1:18082/` 返回 `lanproxy-phase5-home`；访问 `office-a` 的 `8080` 未返回该页面 | 待你确认 |
-| 4 | 一个离线不影响另一个 | 停掉 `home-pc` 后 `18082` 失败，日志 `user-rejected inetPort=18082 ... reason=client-offline`；`office-a` 的 `8080` 仍能建立会话 | 待你确认 |
-| 5 | 重复 `inetPort` 被拒绝 | 服务器启动失败：`Duplicate inetPort 8080 in home-pc.json and office-a.json` | 待你确认 |
-| 6 | 文件名与 `clientId` 不一致被拒绝 | 服务器启动失败：`clientId does not match file name: mismatch.json` | 待你确认 |
-| 7 | 注释和日志符合第 2 节 | 启动时记录 `clients=2` 和各 `clientId`；日志未出现 token、摘要或页面正文 | 待你确认 |
+| 1 | 两个客户端映射不同内网服务 | `office-a` 使用当前 `office-a.json` 映射；`home-pc` 为 `18082 -> 127.0.0.1:18083` | 通过 |
+| 2 | `clients/` 下两份 JSON | 已有 `office-a.json`、`home-pc.json` | 通过 |
+| 3 | 两路转发互不串线 | 两客户端同时 `client-online`；`curl http://127.0.0.1:18082/` 返回 `lanproxy-phase5-home`；访问 `office-a` 的 `8080` 未返回该页面 | 通过 |
+| 4 | 一个离线不影响另一个 | 停掉 `home-pc` 后 `18082` 失败，日志 `user-rejected inetPort=18082 ... reason=client-offline`；`office-a` 的 `8080` 仍能建立会话 | 通过 |
+| 5 | 重复 `inetPort` 被拒绝 | 服务器启动失败：`Duplicate inetPort 8080 in home-pc.json and office-a.json` | 通过 |
+| 6 | 文件名与 `clientId` 不一致被拒绝 | 服务器启动失败：`clientId does not match file name: mismatch.json` | 通过 |
+| 7 | 注释和日志符合第 2 节 | 启动时记录 `clients=2` 和各 `clientId`；日志未出现 token、摘要或页面正文 | 通过 |
 
 本阶段改动：
 
@@ -715,6 +715,58 @@ curl.exe http://127.0.0.1:18082/
 - 登录密码环境变量说明
 - 接口调用示例
 
+管理员密码只通过环境变量提供。本地演示可用：
+
+```powershell
+$env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
+```
+
+用户名是 `server.json` 里的 `admin.username`，当前为 `admin`。这组密码只用于本机开发。
+
+### 建议命令
+
+先打包，并准备一个本机内网 HTTP 服务：
+
+```powershell
+$mvn = 'C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd'
+& $mvn -pl port-forwarder/proxy-server,port-forwarder/proxy-client -am package
+
+New-Item -ItemType Directory -Force "$env:TEMP\lanproxy-http" | Out-Null
+Set-Content -Path "$env:TEMP\lanproxy-http\index.html" -Value "lanproxy-phase6-ok" -Encoding ascii
+Start-Process -FilePath py -ArgumentList @('-3','-m','http.server','18081','--bind','127.0.0.1') -WorkingDirectory "$env:TEMP\lanproxy-http"
+```
+
+启动服务器。阶段 6 起缺少 `LANPROXY_ADMIN_PASSWORD` 时进程会退出：
+
+```powershell
+$env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
+$env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
+```
+
+未登录调用列表：
+
+```powershell
+curl.exe -sS -D - -H "Content-Type: application/json; charset=utf-8" -d "{}" http://127.0.0.1:8090/client/list
+```
+
+登录并把会话 Cookie 存下来：
+
+```powershell
+curl.exe -sS -c "$env:TEMP\lanproxy-admin.cookie" -H "Content-Type: application/json; charset=utf-8" -d "{\"username\":\"admin\",\"password\":\"LpAdm#2026Dev\"}" http://127.0.0.1:8090/login
+```
+
+随后请求带上 Cookie：
+
+```powershell
+curl.exe -sS -b "$env:TEMP\lanproxy-admin.cookie" -H "Content-Type: application/json; charset=utf-8" -d "{}" http://127.0.0.1:8090/client/list
+curl.exe -sS -b "$env:TEMP\lanproxy-admin.cookie" -H "Content-Type: application/json; charset=utf-8" -d "{\"clientId\":\"phase6-tmp\",\"name\":\"阶段6临时\"}" http://127.0.0.1:8090/client/create
+```
+
+`/client/create` 的响应里会有一次性 `token`。把它写入一份临时客户端配置后，用第二个参数启动客户端。验证映射时，可对这个新客户端调用 `/mapping/create`，`inetPort=18080`，`lanHost=127.0.0.1`，`lanPort=18081`，再访问 `http://127.0.0.1:18080/`。不要改现有 `office-a` 的 token，除非你准备同步改 `client.json`。
+
+本阶段可以先不做页面。`GET /` 和已废弃的 `POST /config/update` 都不可用。
+
 ### 你来验证
 
 | 序号 | 操作 | 期望 |
@@ -745,21 +797,43 @@ curl.exe http://127.0.0.1:18082/
 
 ### 阶段 6 结果
 
+记录时间：2026-12-30。状态：**待验证**。编码和自测已完成，等你按上表复验。本阶段没有做 HTML 管理台。
+
+自测时使用临时客户端 `phase6-tmp`，没有改 `office-a` 的 token。看完后该临时客户端已删除，`office-a.json` 保持原映射。
+
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 未登录返回 `40100` |  | 未开始 |
-| 2 | 错误密码登录失败 |  | 未开始 |
-| 3 | 正确密码登录成功 |  | 未开始 |
-| 4 | 创建客户端返回一次性 token |  | 未开始 |
-| 5 | 新 token 可上线 |  | 未开始 |
-| 6 | 新增映射热更新 |  | 未开始 |
-| 7 | 修改映射立即生效 |  | 未开始 |
-| 8 | 删除映射后端口停止转发 |  | 未开始 |
-| 9 | 重发 token 后旧 token 失效 |  | 未开始 |
-| 10 | 删除客户端后掉线并关闭端口 |  | 未开始 |
-| 11 | 统计能看到端口计数 |  | 未开始 |
-| 12 | 再次登录使旧会话失效 |  | 未开始 |
-| 13 | `/config/update` 不可用 |  | 未开始 |
+| 1 | 未登录返回 `40100` | 未带 Cookie 调用 `/client/list`，HTTP 401，业务码 `40100` | 自测通过 |
+| 2 | 错误密码登录失败 | 错误密码返回 `40000`，`invalid username or password` | 自测通过 |
+| 3 | 正确密码登录成功 | 返回 `20000`，Cookie `token` 带 `HttpOnly`、`SameSite=Strict`、`Path=/`；随后 `/client/list` 成功 | 自测通过 |
+| 4 | 创建客户端返回一次性 token | `/client/create` 返回明文 token；`clients/phase6-tmp.json` 只保存 `tokenHash`；列表和详情不含 token | 自测通过 |
+| 5 | 新 token 可上线 | 用当次 token 启动临时客户端后 `auth-ok`，详情 `status=1` | 自测通过 |
+| 6 | 新增映射热更新 | 不重启服务器，`/mapping/create` 后访问 `18080` 返回本机 `18081` 页面 | 自测通过 |
+| 7 | 修改映射立即生效 | `/mapping/update` 把内网端口改到 `18084` 后，新访问返回新页面内容 | 自测通过 |
+| 8 | 删除映射后端口停止转发 | `/mapping/delete` 后 `18080` 拒绝连接 | 自测通过 |
+| 9 | 重发 token 后旧 token 失效 | 重发后客户端掉线，旧 token 重连被拒绝；换新 token 后重新上线 | 自测通过 |
+| 10 | 删除客户端后掉线并关闭端口 | 文件删除，详情 `40400`，原映射端口关闭 | 自测通过 |
+| 11 | 统计能看到端口计数 | 访问映射后 `/metrics/get` 看到 `port=18080` 的读写计数；`getandreset` 后流量清零 | 自测通过 |
+| 12 | 再次登录使旧会话失效 | 第二次登录后，第一次 Cookie 再调 `/client/list` 返回 `40100` | 自测通过 |
+| 13 | `/config/update` 不可用 | `POST /config/update` 返回 `40400` | 自测通过 |
+
+补充自测：
+
+| 项 | 结果 |
+|---|---|
+| `proxy-server` 打包 | `BUILD SUCCESS` |
+| 缺少 `LANPROXY_ADMIN_PASSWORD` 启动 | 失败原因：`Missing password environment variable: LANPROXY_ADMIN_PASSWORD` |
+| `/client/update` | 可改 `office-a` 显示名称，自测后已改回 |
+| `/logout` | 退出后原 Cookie 再调业务接口返回 `40100` |
+| 注释和日志 | 登录、拒绝、客户端和映射变更、热更新均有中文注释和 INFO 日志；日志未出现管理员密码或 token 明文 |
+
+本阶段改动：
+
+| 路径 | 内容 |
+|---|---|
+| `proxy-server` | 管理 HTTP、登录会话、客户端与映射增删改、映射热更新、端口统计 |
+| `fw_config/lanproxy/server.json` | 已有 `admin` 配置，本阶段开始读取并校验密码环境变量 |
+| `port-forwarder/.doc/lanproxy/tls-credentials.md` | 补充本地演示管理员密码环境变量 |
 
 ## 10. 阶段 7：Web 管理台
 

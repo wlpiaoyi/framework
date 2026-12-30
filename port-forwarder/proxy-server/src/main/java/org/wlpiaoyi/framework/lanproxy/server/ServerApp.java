@@ -8,8 +8,8 @@ import java.nio.file.Path;
 /**
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
- * 并扫描 {@code dataFile} 目录，按每个客户端一份 JSON 启动各自映射端口。
- * 阶段 5 支持多个客户端同时在线；一个客户端离线只影响它自己的映射。管理 HTTP 仍不做。
+ * 扫描 {@code dataFile} 目录并按每个客户端一份 JSON 启动映射端口，再启动本机管理 HTTP。
+ * 阶段 6 提供登录、客户端、映射和统计接口；完整 HTML 管理台仍不做。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);
@@ -19,6 +19,7 @@ public final class ServerApp {
     public static void main(String[] args) {
         ClientAcceptServer acceptServer = null;
         MappingPortManager mappingPorts = null;
+        AdminHttpServer adminServer = null;
         try {
             ServerConfig config = ServerConfig.load();
             ServerTls tls = ServerTls.load(config.tls());
@@ -26,23 +27,30 @@ public final class ServerApp {
                     config.tls().keyStore(), config.tls().handshakeTimeoutMillis());
             ClientStore clients = new ClientStore(Path.of(config.dataFile()).toAbsolutePath().normalize());
             ControlRegistry registry = new ControlRegistry();
-            mappingPorts = new MappingPortManager(config, registry);
+            PortMetrics metrics = new PortMetrics();
+            mappingPorts = new MappingPortManager(config, registry, metrics);
             var loadedClients = clients.loadAll();
             mappingPorts.start(loadedClients);
             acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts);
-            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} maxConcurrentSessions={} timeOut={}",
+            AdminService adminService = new AdminService(clients, registry, mappingPorts, metrics);
+            adminServer = new AdminHttpServer(config.admin(), adminService);
+            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} admin={}:{} maxConcurrentSessions={} timeOut={}",
                     config.bindAddress(), config.port(), config.dataFile(), loadedClients.size(),
+                    config.admin().bindAddress(), config.admin().port(),
                     config.maxConcurrentSessions(), config.timeOut());
             for (ClientRecord client : loadedClients) {
                 log.info("[lanproxy-server] client-config clientId={} mappings={}",
                         client.clientId(), client.mappings().size());
             }
             acceptServer.start();
+            adminServer.start();
             ClientAcceptServer runningAccept = acceptServer;
             MappingPortManager runningMappings = mappingPorts;
+            AdminHttpServer runningAdmin = adminServer;
             Object lock = new Object();
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("[lanproxy-server] shutdown-start");
+                runningAdmin.close();
                 runningAccept.close();
                 runningMappings.close();
                 synchronized (lock) {
@@ -54,6 +62,9 @@ public final class ServerApp {
             }
         } catch (Exception e) {
             log.error("[lanproxy-server] startup-failed cause={}", e.getMessage(), e);
+            if (adminServer != null) {
+                adminServer.close();
+            }
             if (acceptServer != null) {
                 acceptServer.close();
             }

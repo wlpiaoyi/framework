@@ -18,9 +18,20 @@ public record ServerConfig(
         String dataFile,
         int maxConcurrentSessions,
         int timeOut,
+        AdminConfig admin,
         TlsConfig tls
 ) {
     public static final Path DEFAULT_PATH = Path.of("fw_config/lanproxy/server.json");
+
+    /**
+     * 管理 HTTP 配置。{@code passwordEnv} 是环境变量名，不是密码本身。
+     */
+    public record AdminConfig(
+            String bindAddress,
+            int port,
+            String username,
+            String passwordEnv
+    ) {}
 
     /**
      * 服务器 TLS 配置。{@code keyStorePasswordEnv} 是环境变量名，不是密码本身。
@@ -51,7 +62,7 @@ public record ServerConfig(
         String dataFile = requiredString(root, "dataFile");
         int maxConcurrentSessions = optionalPositive(root.get("maxConcurrentSessions"), 128, "maxConcurrentSessions");
         int timeOut = optionalPositive(root.get("timeOut"), 60, "timeOut");
-        requireObject(root, "admin");
+        AdminConfig admin = loadAdmin(requireObject(root, "admin"));
         TlsConfig tls = loadTls(requireObject(root, "tls"));
         Path dataDir = Path.of(dataFile);
         if (!Files.isDirectory(dataDir)) {
@@ -60,7 +71,19 @@ public record ServerConfig(
         if (!Files.isRegularFile(Path.of(tls.keyStore()))) {
             throw new IOException("Missing TLS key store: " + tls.keyStore());
         }
-        return new ServerConfig(bindAddress, port, dataFile, maxConcurrentSessions, timeOut, tls);
+        return new ServerConfig(bindAddress, port, dataFile, maxConcurrentSessions, timeOut, admin, tls);
+    }
+
+    private static AdminConfig loadAdmin(Map<?, ?> admin) throws IOException {
+        String bindAddress = requiredString(admin, "bindAddress");
+        int port = requiredPort(admin.get("port"), "admin.port");
+        String username = requiredString(admin, "username");
+        String passwordEnv = requiredString(admin, "passwordEnv");
+        String password = System.getenv(passwordEnv);
+        if (password == null || password.isEmpty()) {
+            throw new IOException("Missing password environment variable: " + passwordEnv);
+        }
+        return new AdminConfig(bindAddress, port, username, passwordEnv);
     }
 
     private static TlsConfig loadTls(Map<?, ?> tls) throws IOException {

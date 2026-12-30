@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,23 +21,25 @@ import java.util.concurrent.Executors;
 /**
  * 按客户端 JSON 中的映射监听 {@code inetPort}，并为每条用户连接建立独立会话。
  * 同一映射端口可同时处理多条用户连接；每条会话有自己的 {@code sessionId} 和数据连接。
- * 进程启动时读取全部客户端映射；某个客户端离线时仍保持它的端口监听，但立即关闭新的用户连接。
- * 一个客户端的控制连接断开时，只关闭该客户端当前全部用户会话，其他客户端的映射和会话继续工作。
+ * 管理接口增删改映射后立即热更新监听。某个客户端离线时仍保持它的端口监听，但立即关闭新的用户连接。
+ * 一个客户端的控制连接断开时，只关闭该客户端当前全部用户会话。
  */
 final class MappingPortManager implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(MappingPortManager.class);
 
     private final ServerConfig config;
     private final ControlRegistry registry;
+    private final PortMetrics metrics;
     private final Map<Integer, Mapping> mappings = new ConcurrentHashMap<>();
     private final Map<String, UserSession> sessions = new ConcurrentHashMap<>();
-    private final List<ServerSocket> listeners = new ArrayList<>();
+    private final Map<Integer, ServerSocket> listeners = new ConcurrentHashMap<>();
     private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
     private volatile boolean closed;
 
-    MappingPortManager(ServerConfig config, ControlRegistry registry) {
+    MappingPortManager(ServerConfig config, ControlRegistry registry, PortMetrics metrics) {
         this.config = config;
         this.registry = registry;
+        this.metrics = metrics;
     }
 
     /**
@@ -49,12 +50,73 @@ final class MappingPortManager implements AutoCloseable {
     void start(List<ClientRecord> clients) throws IOException {
         for (ClientRecord client : clients) {
             for (Mapping mapping : client.mappings()) {
-                Mapping previous = mappings.putIfAbsent(mapping.inetPort(), mapping);
-                if (previous != null) {
-                    throw new IOException("Duplicate inetPort " + mapping.inetPort()
-                            + " for clientId=" + previous.clientId() + " and clientId=" + mapping.clientId());
-                }
-                bind(mapping);
+                addMapping(mapping);
+            }
+        }
+    }
+
+    /**
+     * 新增一条映射并立即开始监听。
+     *
+     * @throws IOException 端口已被占用或绑定失败
+     */
+    synchronized void addMapping(Mapping mapping) throws IOException {
+        Mapping previous = mappings.putIfAbsent(mapping.inetPort(), mapping);
+        if (previous != null) {
+            throw new IOException("inetPort already used: " + mapping.inetPort());
+        }
+        try {
+            bind(mapping);
+        } catch (IOException e) {
+            mappings.remove(mapping.inetPort(), mapping);
+            throw e;
+        }
+    }
+
+    /**
+     * 替换一条已有映射。对外端口变化时先停旧监听再绑新端口；内网目标变化时关闭该端口上的旧会话。
+     *
+     * @throws IOException 新端口冲突或绑定失败
+     */
+    synchronized void updateMapping(int oldInetPort, Mapping mapping) throws IOException {
+        Mapping current = mappings.get(oldInetPort);
+        if (current == null || !current.clientId().equals(mapping.clientId())) {
+            throw new IOException("mapping not found");
+        }
+        boolean portChanged = mapping.inetPort() != oldInetPort;
+        boolean targetChanged = !current.lanHost().equals(mapping.lanHost()) || current.lanPort() != mapping.lanPort();
+        if (portChanged && mappings.containsKey(mapping.inetPort())) {
+            throw new IOException("inetPort already used: " + mapping.inetPort());
+        }
+        // 内网目标或对外端口变化时，旧用户连接必须关掉，避免继续打到旧目标。
+        if (portChanged || targetChanged) {
+            closePortSessions(oldInetPort, "mapping-updated");
+        }
+        if (portChanged) {
+            unbind(oldInetPort);
+            mappings.remove(oldInetPort);
+            addMapping(mapping);
+            return;
+        }
+        mappings.put(oldInetPort, mapping);
+        metrics.bind(mapping.inetPort(), mapping.clientId());
+        log.info("[lanproxy-server] mapping-updated inetPort={} clientId={} lanHost={} lanPort={}",
+                mapping.inetPort(), mapping.clientId(), mapping.lanHost(), mapping.lanPort());
+    }
+
+    /** 删除映射：关闭该端口用户连接并停止监听。 */
+    synchronized void removeMapping(int inetPort) {
+        Mapping mapping = mappings.remove(inetPort);
+        if (mapping == null) return;
+        closePortSessions(inetPort, "mapping-deleted");
+        unbind(inetPort);
+    }
+
+    /** 删除客户端时停止其全部映射端口。 */
+    synchronized void removeClientMappings(String clientId) {
+        for (Mapping mapping : List.copyOf(mappings.values())) {
+            if (clientId.equals(mapping.clientId())) {
+                removeMapping(mapping.inetPort());
             }
         }
     }
@@ -96,37 +158,66 @@ final class MappingPortManager implements AutoCloseable {
         sessions.remove(session.sessionId(), session);
     }
 
+    private void closePortSessions(int inetPort, String reason) {
+        for (UserSession session : sessions.values()) {
+            if (session.inetPort() == inetPort) {
+                session.close(reason);
+                sessions.remove(session.sessionId(), session);
+            }
+        }
+    }
+
     private void bind(Mapping mapping) throws IOException {
         ServerSocket listener = new ServerSocket();
         listener.bind(new InetSocketAddress(config.bindAddress(), mapping.inetPort()));
-        listeners.add(listener);
-        Thread.ofPlatform().name("lanproxy-mapping-" + mapping.inetPort()).start(() -> acceptLoop(listener, mapping));
+        listeners.put(mapping.inetPort(), listener);
+        metrics.bind(mapping.inetPort(), mapping.clientId());
+        int inetPort = mapping.inetPort();
+        Thread.ofPlatform().name("lanproxy-mapping-" + inetPort).start(() -> acceptLoop(listener, inetPort));
         log.info("[lanproxy-server] mapping-listen inetPort={} clientId={} lanHost={} lanPort={}",
                 mapping.inetPort(), mapping.clientId(), mapping.lanHost(), mapping.lanPort());
     }
 
-    private void acceptLoop(ServerSocket listener, Mapping mapping) {
+    private void unbind(int inetPort) {
+        ServerSocket listener = listeners.remove(inetPort);
+        metrics.unbind(inetPort);
+        if (listener != null) {
+            try {
+                listener.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private void acceptLoop(ServerSocket listener, int inetPort) {
         try {
             while (!closed && !listener.isClosed()) {
                 Socket user = listener.accept();
-                io.execute(() -> handleUser(user, mapping));
+                io.execute(() -> handleUser(user, inetPort));
             }
         } catch (IOException e) {
-            if (!closed) {
+            if (!closed && !listener.isClosed()) {
                 log.error("[lanproxy-server] mapping-accept-failed inetPort={} cause={}",
-                        mapping.inetPort(), e.getClass().getSimpleName(), e);
+                        inetPort, e.getClass().getSimpleName(), e);
             }
         } finally {
-            log.info("[lanproxy-server] mapping-listen-stopped inetPort={} clientId={}",
-                    mapping.inetPort(), mapping.clientId());
+            Mapping mapping = mappings.get(inetPort);
+            String clientId = mapping == null ? "-" : mapping.clientId();
+            log.info("[lanproxy-server] mapping-listen-stopped inetPort={} clientId={}", inetPort, clientId);
         }
     }
 
     /**
-     * 处理一条用户连接。客户端离线、配对超时或下发失败时关闭该连接，服务器进程继续运行。
+     * 处理一条用户连接。每次都读取当前映射，保证热更新后的内网目标立即生效。
+     * 客户端离线、配对超时或下发失败时关闭该连接，服务器进程继续运行。
      */
-    private void handleUser(Socket user, Mapping mapping) {
+    private void handleUser(Socket user, int inetPort) {
+        Mapping mapping = mappings.get(inetPort);
         String peer = String.valueOf(user.getRemoteSocketAddress());
+        if (mapping == null) {
+            closeQuietly(user);
+            return;
+        }
         ControlSession control = registry.get(mapping.clientId());
         if (control == null) {
             log.info("[lanproxy-server] user-rejected inetPort={} peer={} reason=client-offline",
@@ -135,8 +226,9 @@ final class MappingPortManager implements AutoCloseable {
             return;
         }
         String sessionId = UUID.randomUUID().toString();
-        UserSession session = new UserSession(sessionId, mapping.clientId(), mapping.inetPort(), user);
+        UserSession session = new UserSession(sessionId, mapping.clientId(), mapping.inetPort(), user, metrics);
         sessions.put(sessionId, session);
+        metrics.channelOpen(mapping.inetPort(), mapping.clientId());
         log.info("[lanproxy-server] session-open sessionId={} clientId={} inetPort={} peer={}",
                 sessionId, mapping.clientId(), mapping.inetPort(), peer);
         try {
@@ -150,7 +242,6 @@ final class MappingPortManager implements AutoCloseable {
                 session.close("pair-timeout");
                 return;
             }
-            // 配对完成后才读用户连接；同一端口上的其他会话继续各自转发。
             session.pumpUserToData();
         } catch (Exception e) {
             log.info("[lanproxy-server] session-failed sessionId={} clientId={} inetPort={} cause={}",
@@ -158,6 +249,7 @@ final class MappingPortManager implements AutoCloseable {
             session.close("session-failed");
         } finally {
             sessions.remove(sessionId, session);
+            metrics.channelClose(mapping.inetPort());
         }
     }
 
@@ -171,11 +263,8 @@ final class MappingPortManager implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        for (ServerSocket listener : listeners) {
-            try {
-                listener.close();
-            } catch (IOException ignored) {
-            }
+        for (Integer inetPort : List.copyOf(listeners.keySet())) {
+            unbind(inetPort);
         }
         for (UserSession session : sessions.values()) {
             session.close("server-stop");

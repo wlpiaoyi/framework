@@ -34,4 +34,15 @@ final class ControlRegistry {
     boolean isOnline(String clientId) {
         return online.containsKey(clientId);
     }
+
+    /**
+     * 管理接口删除客户端或重发 token 时，关闭该客户端当前控制连接。
+     * 接入读循环随后会注销在线状态并清理用户会话。
+     */
+    void disconnect(String clientId) {
+        ControlSession session = online.get(clientId);
+        if (session != null) {
+            session.close();
+        }
+    }
 }

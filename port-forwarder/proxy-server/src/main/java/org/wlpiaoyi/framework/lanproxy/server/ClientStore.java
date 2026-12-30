@@ -1,15 +1,18 @@
 package org.wlpiaoyi.framework.lanproxy.server;
 
 import org.wlpiaoyi.framework.utils.data.ReaderUtils;
+import org.wlpiaoyi.framework.utils.gson.GsonBuilder;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,12 +20,12 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 按 {@code clientId} 读取 {@code dataFile/{clientId}.json}。
- * 一台服务器上每个客户端一份 JSON。启动时扫描目录并做全局校验；认证时按 {@code clientId} 再读对应文件。
- * 文件名必须与 JSON 内 {@code clientId} 一致。服务器文件只保存 {@code tokenHash}，不保存 token 明文。
+ * 按 {@code clientId} 读写 {@code dataFile/{clientId}.json}。
+ * 一台服务器上每个客户端一份 JSON。启动时扫描目录并做全局校验；认证和管理接口按 {@code clientId} 再读对应文件。
+ * 写入时先写临时文件再替换。服务器文件只保存 {@code tokenHash}，不保存 token 明文。
  */
 final class ClientStore {
-    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9-]+");
+    static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
     private static final Pattern TOKEN_HASH = Pattern.compile("[0-9a-fA-F]{64}");
 
     private final Path dataDir;
@@ -41,9 +44,8 @@ final class ClientStore {
         if (clientId == null || !CLIENT_ID.matcher(clientId).matches()) {
             return Optional.empty();
         }
-        Path file = dataDir.resolve(clientId + ".json").normalize();
-        // 防止 clientId 拼出目录穿越路径。
-        if (!file.startsWith(dataDir) || !Files.isRegularFile(file)) {
+        Path file = fileOf(clientId);
+        if (!Files.isRegularFile(file)) {
             return Optional.empty();
         }
         return Optional.of(read(file, clientId));
@@ -55,7 +57,7 @@ final class ClientStore {
      * @throws IOException 任一文件无法解析、文件名与 {@code clientId} 不一致、映射字段非法，
      *                     或 {@code inetPort} / {@code tokenHash} 在多个客户端之间重复
      */
-    List<ClientRecord> loadAll() throws IOException {
+    synchronized List<ClientRecord> loadAll() throws IOException {
         List<ClientRecord> records = new ArrayList<>();
         Map<Integer, String> inetPorts = new HashMap<>();
         Map<String, String> tokenHashes = new HashMap<>();
@@ -88,6 +90,69 @@ final class ClientStore {
         return List.copyOf(records);
     }
 
+    /** 新增客户端文件，映射列表为空。 */
+    synchronized void create(ClientRecord record) throws IOException {
+        Path file = fileOf(record.clientId());
+        if (Files.exists(file)) {
+            throw new IOException("clientId already exists");
+        }
+        write(record);
+    }
+
+    /** 覆盖写入某一客户端文件。 */
+    synchronized void write(ClientRecord record) throws IOException {
+        Path file = fileOf(record.clientId());
+        Path temp = dataDir.resolve(record.clientId() + ".json.tmp");
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("clientId", record.clientId());
+        json.put("name", record.name());
+        json.put("tokenHash", record.tokenHash());
+        List<Map<String, Object>> mappings = new ArrayList<>();
+        for (Mapping mapping : record.mappings()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", mapping.name());
+            item.put("inetPort", mapping.inetPort());
+            item.put("lanHost", mapping.lanHost());
+            item.put("lanPort", mapping.lanPort());
+            mappings.add(item);
+        }
+        json.put("mappings", mappings);
+        Files.writeString(temp, GsonBuilder.gsonDefault().toJson(json), StandardCharsets.UTF_8);
+        try {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** 删除客户端文件。文件不存在时返回 {@code false}。 */
+    synchronized boolean delete(String clientId) throws IOException {
+        if (clientId == null || !CLIENT_ID.matcher(clientId).matches()) return false;
+        return Files.deleteIfExists(fileOf(clientId));
+    }
+
+    /**
+     * 查找占用指定对外端口的映射。
+     *
+     * @return 没有占用时返回空
+     */
+    synchronized Optional<Mapping> findByInetPort(int inetPort) throws IOException {
+        for (ClientRecord record : loadAll()) {
+            for (Mapping mapping : record.mappings()) {
+                if (mapping.inetPort() == inetPort) return Optional.of(mapping);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Path fileOf(String clientId) {
+        Path file = dataDir.resolve(clientId + ".json").normalize();
+        if (!file.startsWith(dataDir)) {
+            throw new AdminException(40000, 400, "illegal clientId");
+        }
+        return file;
+    }
+
     private ClientRecord read(Path file, String expectedClientId) throws IOException {
         Map<?, ?> json;
         try {
@@ -105,7 +170,7 @@ final class ClientStore {
         if (!(idValue instanceof String fileClientId) || !expectedClientId.equals(fileClientId)) {
             throw new IOException("clientId does not match file name: " + file.getFileName());
         }
-        requiredName(json.get("name"), file);
+        String name = requiredName(json.get("name"), file);
         Object hashValue = json.get("tokenHash");
         if (!(hashValue instanceof String tokenHash) || tokenHash.isBlank()) {
             throw new IOException("Missing tokenHash in " + file.getFileName());
@@ -113,7 +178,8 @@ final class ClientStore {
         if (!TOKEN_HASH.matcher(tokenHash.trim()).matches()) {
             throw new IOException("tokenHash must be 64 hex characters in " + file.getFileName());
         }
-        return new ClientRecord(expectedClientId, tokenHash.trim(), readMappings(expectedClientId, json.get("mappings"), file));
+        return new ClientRecord(expectedClientId, name, tokenHash.trim(),
+                readMappings(expectedClientId, json.get("mappings"), file));
     }
 
     private static List<Mapping> readMappings(String clientId, Object value, Path file) throws IOException {
@@ -139,8 +205,8 @@ final class ClientStore {
         return List.copyOf(mappings);
     }
 
-    private static void requiredName(Object value, Path file) throws IOException {
-        if (value instanceof String text && !text.isBlank()) return;
+    private static String requiredName(Object value, Path file) throws IOException {
+        if (value instanceof String text && !text.isBlank()) return text;
         throw new IOException("Expected non-blank name in " + file.getFileName());
     }
 

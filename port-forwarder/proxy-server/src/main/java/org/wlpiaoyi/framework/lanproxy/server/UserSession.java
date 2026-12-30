@@ -31,6 +31,7 @@ final class UserSession {
     private final String clientId;
     private final int inetPort;
     private final Socket userSocket;
+    private final PortMetrics metrics;
     private final CountDownLatch paired = new CountDownLatch(1);
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicLong serial = new AtomicLong();
@@ -40,11 +41,12 @@ final class UserSession {
     private volatile IdleKeepAlive userIdle;
     private volatile IdleKeepAlive dataKeepAlive;
 
-    UserSession(String sessionId, String clientId, int inetPort, Socket userSocket) {
+    UserSession(String sessionId, String clientId, int inetPort, Socket userSocket, PortMetrics metrics) {
         this.sessionId = sessionId;
         this.clientId = clientId;
         this.inetPort = inetPort;
         this.userSocket = userSocket;
+        this.metrics = metrics;
     }
 
     String sessionId() {
@@ -136,6 +138,7 @@ final class UserSession {
                 if (read < 0) break;
                 if (read == 0) continue;
                 markUserRead();
+                metrics.addRead(inetPort, clientId, read);
                 // 第 6.1 节：一次读通常一帧；超过单帧载荷上限时拆成多帧 TRANSFER，uri=sessionId。
                 for (byte[] payload : TransferFrames.split(buffer, 0, read, sessionId)) {
                     sendData(new ProxyMessage(ProxyMessageType.TRANSFER, serial.incrementAndGet(), sessionId, payload));
@@ -164,6 +167,7 @@ final class UserSession {
             out.write(payload);
             out.flush();
             markUserWrite();
+            metrics.addWrite(inetPort, clientId, payload.length);
         }
         if (log.isDebugEnabled()) {
             log.debug("[lanproxy-server] transfer sessionId={} direction=data-to-user bytes={}",

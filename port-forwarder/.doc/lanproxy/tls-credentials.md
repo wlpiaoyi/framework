@@ -16,12 +16,14 @@ JSON 里只保存环境变量名：
 
 - 服务器：`LANPROXY_SERVER_KEYSTORE_PASSWORD`
 - 客户端：`LANPROXY_CLIENT_TRUSTSTORE_PASSWORD`
+- 管理台：`LANPROXY_ADMIN_PASSWORD`
 
 本地演示可用下面这组密码。它们只用于本机开发，不要用于实际部署。
 
 ```powershell
 $env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
 $env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
+$env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
 ```
 
 `$env:` 只对当前 PowerShell 及其子进程生效。IDE 启动时需要把同样的变量填进运行配置。
@@ -61,7 +63,11 @@ fw_config/lanproxy/tls/client-trust.p12
 
 在仓库根目录、已设置对应环境变量的终端中：
 
+阶段 6 起，启动服务器前还要设置 `LANPROXY_ADMIN_PASSWORD`。管理台用户名是 `admin`。
+
 ```powershell
+$env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
+$env:LANPROXY_ADMIN_PASSWORD = 'LpAdm#2026Dev'
 & 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
 ```
 
