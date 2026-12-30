@@ -1,7 +1,9 @@
 package org.wlpiaoyi.framework.lanproxy.server;
 
+import java.util.List;
+
 /**
- * 从 {@code dataFile} 目录中一份客户端 JSON 读出的认证材料。
- * 只保留 {@code clientId} 和 {@code tokenHash}，不保存 token 明文。
+ * 从 {@code dataFile} 目录中一份客户端 JSON 读出的认证材料和映射。
+ * 只保留 {@code clientId}、{@code tokenHash} 和映射，不保存 token 明文。
  */
-record ClientRecord(String clientId, String tokenHash) {}
+record ClientRecord(String clientId, String tokenHash, List<Mapping> mappings) {}

@@ -7,8 +7,8 @@ import java.nio.file.Path;
 
 /**
  * {@code proxy-server} 进程入口。
- * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口。
- * 阶段 2 只完成控制连接认证，不启动映射端口和管理 HTTP。
+ * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
+ * 并按 {@code dataFile} 中的预置映射启动对外端口。阶段 3 不做管理 HTTP。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);
@@ -17,6 +17,7 @@ public final class ServerApp {
 
     public static void main(String[] args) {
         ClientAcceptServer acceptServer = null;
+        MappingPortManager mappingPorts = null;
         try {
             ServerConfig config = ServerConfig.load();
             ServerTls tls = ServerTls.load(config.tls());
@@ -24,15 +25,19 @@ public final class ServerApp {
                     config.tls().keyStore(), config.tls().handshakeTimeoutMillis());
             ClientStore clients = new ClientStore(Path.of(config.dataFile()).toAbsolutePath().normalize());
             ControlRegistry registry = new ControlRegistry();
-            acceptServer = new ClientAcceptServer(config, tls, clients, registry);
+            mappingPorts = new MappingPortManager(config, registry);
+            mappingPorts.start(clients.loadAll());
+            acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts);
             log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} maxConcurrentSessions={} timeOut={}",
                     config.bindAddress(), config.port(), config.dataFile(), config.maxConcurrentSessions(), config.timeOut());
             acceptServer.start();
-            ClientAcceptServer running = acceptServer;
+            ClientAcceptServer runningAccept = acceptServer;
+            MappingPortManager runningMappings = mappingPorts;
             Object lock = new Object();
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("[lanproxy-server] shutdown-start");
-                running.close();
+                runningAccept.close();
+                runningMappings.close();
                 synchronized (lock) {
                     lock.notifyAll();
                 }
@@ -44,6 +49,9 @@ public final class ServerApp {
             log.error("[lanproxy-server] startup-failed cause={}", e.getMessage(), e);
             if (acceptServer != null) {
                 acceptServer.close();
+            }
+            if (mappingPorts != null) {
+                mappingPorts.close();
             }
             System.exit(1);
         }

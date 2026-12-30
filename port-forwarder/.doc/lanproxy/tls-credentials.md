@@ -75,12 +75,17 @@ fw_config/lanproxy/tls/client-trust.p12
 
 ## 4. 阶段 2 预置客户端
 
-`fw_config/lanproxy/clients/office-a.json` 保存 `clientId=office-a` 的 `tokenHash`。
+阶段 2 还没有管理台，token 预先写在配置文件里，日志不会打印它。
 
-`fw_config/lanproxy/client.json` 中的本地开发 token 为：
+客户端登录用的 token 明文在 `fw_config/lanproxy/client.json`：
 
-```text
-dev-office-a-token
+```json
+{
+  "clientId": "office-a",
+  "token": "dev-office-a-token"
+}
 ```
 
-这是阶段 2 的预置值，便于在还没有管理台时验证认证。管理台完成后，改为使用当次发放的 token。
+服务器校验用的摘要在 `fw_config/lanproxy/clients/office-a.json` 的 `tokenHash`。这个文件不保存明文。
+
+验证错误 token 时，只改 `client.json` 的 `token`。看完后改回 `dev-office-a-token`。这是阶段 2 的预置值，便于在还没有管理台时验证认证。管理台完成后，改为使用当次发放的 token。

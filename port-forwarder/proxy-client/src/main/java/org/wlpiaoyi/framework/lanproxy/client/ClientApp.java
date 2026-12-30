@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 /**
  * {@code proxy-client} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/client.json}，连接服务器并完成 token 认证。
- * 阶段 2 认证成功后保持控制连接；失败则记录原因并退出。日志不输出 token。
+ * 阶段 3 认证成功后处理服务器下发的 {@code CONNECT}，按次连接内网。日志不输出 token。
  */
 public final class ClientApp {
     private static final Logger log = LoggerFactory.getLogger(ClientApp.class);

@@ -2,5 +2,12 @@
   "clientId": "office-a",
   "name": "办公室",
   "tokenHash": "87ce19d3af6e74d271dc882cf2cd53495a7fc1261e2f88e193fc763b792d8c82",
-  "mappings": []
+  "mappings": [
+    {
+      "name": "内网站点",
+      "inetPort": 18080,
+      "lanHost": "127.0.0.1",
+      "lanPort": 18081
+    }
+  ]
 }

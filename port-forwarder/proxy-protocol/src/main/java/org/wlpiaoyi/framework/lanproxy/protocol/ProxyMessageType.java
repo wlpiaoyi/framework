@@ -9,7 +9,10 @@ public enum ProxyMessageType {
     AUTH((byte) 0x01),
     /** 服务器 → 客户端。认证通过。 */
     AUTH_OK((byte) 0x02),
-    /** 双向。服务器通知客户端连接内网；数据连接上客户端回报配对。 */
+    /**
+     * 双向。控制连接上服务器通知客户端连接内网，载荷为 {@link ConnectTarget}；
+     * 数据连接上客户端回报配对，{@code uri=sessionId@clientId}，载荷为同一 token。
+     */
     CONNECT((byte) 0x03),
     /** 双向。结束一条用户会话。 */
     DISCONNECT((byte) 0x04),

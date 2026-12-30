@@ -122,8 +122,8 @@ C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd
 | 阶段 | 名称 | 你要看到的结果 | 当前状态 |
 |---|---|---|---|
 | 1 | 工程骨架与协议 | 新模块能编译；帧能正确编解码 | 通过 |
-| 2 | TLS 接入与 token 校验 | 正确 token 能上线，错误 token 被拒绝 | 不通过 |
-| 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 未开始 |
+| 2 | TLS 接入与 token 校验 | 正确 token 能上线，错误 token 被拒绝 | 通过 |
+| 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 不通过 |
 | 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 未开始 |
 | 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 未开始 |
 | 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 未开始 |
@@ -256,13 +256,27 @@ $mvn = 'C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd'
 - 一份预置客户端 JSON，内含 `tokenHash`
 - 客户端 `client.json` 中的 token 配置说明
 
+### token 在哪里
+
+阶段 2 还没有管理台，token 是预先放好的，不写在日志里。
+
+| 内容 | 位置 | 字段 |
+|---|---|---|
+| 客户端拿去登录的 token 明文 | `fw_config/lanproxy/client.json` | `token` |
+| 当前客户端身份 | `fw_config/lanproxy/client.json` | `clientId` |
+| 服务器保存的校验材料 | `fw_config/lanproxy/clients/office-a.json` | `tokenHash` |
+
+`client.json` 里当前明文是 `dev-office-a-token`。服务器文件只保存它的 SHA-256 摘要，不保存明文。客户端启动时从 `client.json` 读取 token，放进 `AUTH` 帧发给服务器；服务器按 `clientId` 找到 `office-a.json`，再比对摘要。
+
+验证错误 token 时，只改 `client.json` 的 `token`，不要改 `office-a.json`。看完后把 `token` 改回 `dev-office-a-token`。
+
 ### 你来验证
 
 | 序号 | 操作 | 期望 |
 |---|---|---|
 | 1 | 启动 `proxy-server` | 接入端口在监听，且不是明文协议 |
-| 2 | 用正确 `clientId` 和 token 启动 `proxy-client` | 客户端日志显示认证成功，服务器显示该客户端在线 |
-| 3 | 把客户端 token 改错后重连 | 被拒绝，服务器不把该客户端标为在线 |
+| 2 | 打开 `fw_config/lanproxy/client.json`，确认 `clientId=office-a`、`token=dev-office-a-token`，再启动 `proxy-client` | 客户端日志显示认证成功，服务器显示该客户端在线 |
+| 3 | 把 `client.json` 的 `token` 改成任意错误值后重连 | 被拒绝，服务器不把该客户端标为在线 |
 | 4 | 使用未登记的 `clientId` 连接 | 被拒绝 |
 | 5 | 同一客户端再开第二个进程 | 第二条控制连接被拒绝，第一条仍在线 |
 | 6 | 停掉客户端 | 服务器侧该客户端变为离线 |
@@ -293,7 +307,12 @@ $env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
 & 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar
 ```
 
-预置 `clientId` 为 `office-a`，本地开发 token 为 `dev-office-a-token`。验证错误 token、未知 `clientId` 时，临时改 `fw_config/lanproxy/client.json`，看完后改回。
+先打开这两个文件核对身份材料：
+
+- `fw_config/lanproxy/client.json`：`clientId` 为 `office-a`，`token` 为 `dev-office-a-token`
+- `fw_config/lanproxy/clients/office-a.json`：只有 `tokenHash`，没有 token 明文
+
+验证错误 token、未知 `clientId` 时，临时改 `fw_config/lanproxy/client.json`，看完后改回。
 
 ### 通过标准
 
@@ -306,19 +325,26 @@ $env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
 
 ### 阶段 2 结果
 
-记录时间：2026-12-30。状态：**不通过**。原因：计划文档原先没有把详细注释和日志列为必须交付，现已补上第 2 节规则。你确认规则后，我再按规则补阶段 1、阶段 2 的注释和日志，然后请你复验。确认前不进入阶段 3。
+记录时间：2026-12-30。状态：**通过**。你已确认本阶段通过。token 明文位置已写进验证步骤：`fw_config/lanproxy/client.json` 的 `token`。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 接入端口监听且为 TLS | `0.0.0.0:4900` 在监听；明文写入后收到 TLS Alert `15 03 03 00 02 02 0a` | 待你确认 |
-| 2 | 正确 token 上线 | 客户端：`tls-connected ... TLSv1.3 alpn=lanproxy/1`、`auth-ok clientId=office-a`；服务器：`client-online clientId=office-a` | 待你确认 |
-| 3 | 错误 token 被拒绝 | 客户端：`Authentication rejected by server`；服务器：`auth-rejected ... reason=invalid-credentials`，原在线连接保持 | 待你确认 |
-| 4 | 未知 `clientId` 被拒绝 | `unknown-client` 被拒绝：`reason=invalid-credentials` | 待你确认 |
-| 5 | 重复上线被拒绝 | 第二进程被拒绝：`reason=already-online`；第一条仍保持 `auth-ok` | 待你确认 |
-| 6 | 客户端停止后离线 | 服务器：`client-offline clientId=office-a` | 待你确认 |
-| 7 | 注释符合第 2.1 节 | 规则已写入本文；代码注释尚未按新规则补齐 | 不通过 |
-| 8 | 关键路径日志符合第 2.2 节 | 规则已写入本文；代码日志尚未按新规则补齐 | 不通过 |
-| 9 | 日志无敏感信息 | 当前日志未打印 token 明文；仍待按第 2.2 节复核 | 待你确认 |
+| 1 | 接入端口监听且为 TLS | `0.0.0.0:4900` 监听，明文写入收到 TLS Alert | 通过 |
+| 2 | 正确 token 上线 | 使用 `client.json` 中的 `office-a` / `dev-office-a-token` 可上线 | 通过 |
+| 3 | 错误 token 被拒绝 | 改错 `client.json` 的 `token` 后被拒绝 | 通过 |
+| 4 | 未知 `clientId` 被拒绝 | 未登记 `clientId` 被拒绝 | 通过 |
+| 5 | 重复上线被拒绝 | 第二进程被拒绝，第一条保持在线 | 通过 |
+| 6 | 客户端停止后离线 | 服务器记录该客户端离线 | 通过 |
+| 7 | 注释符合第 2.1 节 | 阶段 1、阶段 2 代码已补中文注释 | 通过 |
+| 8 | 关键路径日志符合第 2.2 节 | 启动、握手、认证、上下线日志可对上 | 通过 |
+| 9 | 日志无敏感信息 | 日志未出现 token、密码或 token 摘要 | 通过 |
+
+本轮注释和日志相关编译：
+
+| 项 | 结果 |
+|---|---|
+| `proxy-protocol`、`proxy-server`、`proxy-client` 打包 | `BUILD SUCCESS` |
+| `proxy-protocol` 测试 | Tests run: 9, Failures: 0, Errors: 0, Skipped: 0 |
 
 本阶段改动：
 
@@ -354,17 +380,19 @@ $env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
 
 ### 交付
 
-- 一条预置映射，例如 `18080 -> 127.0.0.1:某内网服务端口`
+- 一条预置映射：`18080 -> 127.0.0.1:18081`，写在 `fw_config/lanproxy/clients/office-a.json`
 - 启动和访问说明
+
+映射只写在服务器客户端文件里。token 明文仍在 `fw_config/lanproxy/client.json`。
 
 ### 你来验证
 
 | 序号 | 操作 | 期望 |
 |---|---|---|
-| 1 | 在本机启动一个内网 TCP 服务，例如 HTTP | 服务可访问 |
-| 2 | 启动服务器和已认证的客户端 | 客户端在线 |
+| 1 | 在本机 `127.0.0.1:18081` 启动一个 HTTP 服务 | 直接访问该端口能看到页面内容 |
+| 2 | 启动服务器和已认证的客户端 | 客户端在线，服务器开始监听 `18080` |
 | 3 | 从本机访问 `127.0.0.1:18080` | 拿到内网服务的响应 |
-| 4 | 若内网服务是 HTTP | 页面或接口内容正确，不只是 TCP 连通 |
+| 4 | 若内网服务是 HTTP | 页面或接口内容与直接访问 `18081` 一致 |
 | 5 | 停掉内网服务后再访问映射端口 | 这次访问失败，且服务器、客户端进程仍在 |
 | 6 | 客户端离线后再访问映射端口 | 连接被关闭 |
 | 7 | 查看客户端目录和 `client.json` | 客户端本地没有映射表 |
@@ -376,19 +404,67 @@ $env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
 - 客户端仍然不保存映射
 - 注释和日志符合第 2 节
 
+### 建议命令
+
+先在仓库根目录打包，并准备一个内网 HTTP 服务。下面用 Python 在 `18081` 提供页面；页面内容可自定。
+
+```powershell
+$mvn = 'C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd'
+& $mvn -pl port-forwarder/proxy-server,port-forwarder/proxy-client -am package
+
+New-Item -ItemType Directory -Force "$env:TEMP\lanproxy-http" | Out-Null
+Set-Content -Path "$env:TEMP\lanproxy-http\index.html" -Value "lanproxy-phase3-ok" -Encoding ascii
+Start-Process -FilePath py -ArgumentList @('-3','-m','http.server','18081','--bind','127.0.0.1') -WorkingDirectory "$env:TEMP\lanproxy-http"
+curl.exe http://127.0.0.1:18081/
+```
+
+设置本机演示密码并启动服务器、客户端。token 仍从 `fw_config/lanproxy/client.json` 读取。
+
+```powershell
+$env:LANPROXY_SERVER_KEYSTORE_PASSWORD = 'LpSrv#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-server/target/proxy-server-1.0.2-JDK21.jar
+```
+
+```powershell
+$env:LANPROXY_CLIENT_TRUSTSTORE_PASSWORD = 'LpCli#2026Dev'
+& 'C:\Program Files\jdk-21.0.12.1\bin\java.exe' -jar port-forwarder/proxy-client/target/proxy-client-1.0.2-JDK21.jar
+```
+
+然后访问映射端口：
+
+```powershell
+curl.exe http://127.0.0.1:18080/
+```
+
+查看映射：打开 `fw_config/lanproxy/clients/office-a.json`，应能看到 `inetPort=18080`、`lanPort=18081`。再打开 `fw_config/lanproxy/client.json`，这里不应出现映射字段。
+
 未通过则停在本阶段。
 
 ### 阶段 3 结果
 
+记录时间：2026-12-30。状态：**不通过**。你问转发是否按技术文档第 6 节实现。帧布局、消息类型、`TRANSFER.uri=sessionId`、32 KiB 读缓冲已按第 6 节；第 6.1 节“超过单帧载荷再拆帧”原先没有单独实现，现已补上。第 6.3 节心跳按计划放在阶段 4。确认前不进入阶段 4。
+
+预置映射在 `fw_config/lanproxy/clients/office-a.json`：`18080 -> 127.0.0.1:18081`。token 明文仍在 `fw_config/lanproxy/client.json`。
+
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 内网服务可访问 |  | 未开始 |
-| 2 | 服务器与客户端上线 |  | 未开始 |
-| 3 | 映射端口拿到内网响应 |  | 未开始 |
-| 4 | HTTP 内容正确 |  | 未开始 |
-| 5 | 内网服务停掉后进程仍在 |  | 未开始 |
-| 6 | 客户端离线后映射端口关闭连接 |  | 未开始 |
-| 7 | 客户端本地无映射表 |  | 未开始 |
+| 1 | 内网服务可访问 | `curl http://127.0.0.1:18081/` 返回 `lanproxy-phase3-ok` | 待你确认 |
+| 2 | 服务器与客户端上线 | 服务器：`mapping-listen inetPort=18080`、`client-online clientId=office-a`；客户端：`auth-ok clientId=office-a` | 待你确认 |
+| 3 | 映射端口拿到内网响应 | `curl http://127.0.0.1:18080/` 返回 `lanproxy-phase3-ok` | 待你确认 |
+| 4 | HTTP 内容正确 | 映射端口响应与直接访问 `18081` 一致 | 待你确认 |
+| 5 | 内网服务停掉后进程仍在 | 停掉 `18081` 后访问 `18080` 失败；服务器、客户端仍在。重新拉起 `18081` 后映射端口再次返回页面内容 | 待你确认 |
+| 6 | 客户端离线后映射端口关闭连接 | 停掉客户端后访问 `18080` 失败；服务器日志：`user-rejected ... reason=client-offline` | 待你确认 |
+| 7 | 客户端本地无映射表 | `fw_config/lanproxy/client.json` 无 `mappings`、`lanHost`、`inetPort` | 待你确认 |
+| 8 | 注释和日志符合第 2 节 | 映射监听、会话建立/配对/关闭、内网失败均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 待你确认 |
+
+本阶段改动：
+
+| 路径 | 内容 |
+|---|---|
+| `proxy-protocol` | `CONNECT` 内网目标编解码；`TRANSFER` 超单帧载荷时拆帧 |
+| `proxy-server` | 映射端口监听、用户会话、数据连接配对与转发 |
+| `proxy-client` | 按 `CONNECT` 连接内网并建立数据连接；校验 `TRANSFER.uri=sessionId` |
+| `fw_config/lanproxy/clients/office-a.json` | 预置 `18080 -> 127.0.0.1:18081` |
 
 ## 7. 阶段 4：多会话、断线与重连
 

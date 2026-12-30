@@ -324,7 +324,7 @@ TLS 建立之后传输自定义二进制帧。帧格式在原 lanproxy 思路上
 
 1. 外部用户连接某个 `inetPort`。
 2. 若该端口没有在线客户端，立即关闭。
-3. 服务器生成 `sessionId`，暂停读取该用户连接，经控制连接发送 `CONNECT`，载荷为 `lanHost` 与 `lanPort`。
+3. 服务器生成 `sessionId`，暂停读取该用户连接，经控制连接发送 `CONNECT`，载荷为 `lanHost` 与 `lanPort`。载荷布局为 2 字节主机名长度、UTF-8 主机名、2 字节端口，避免按冒号拆 IPv6。
 4. 客户端连接内网目标。失败则回 `DISCONNECT`，服务器关闭用户连接。
 5. 客户端再建立一条到服务器的数据连接，发送 `CONNECT`，`uri=sessionId@clientId`，载荷带同一 token。服务器校验 token 后才配对。
 6. 服务器把数据连接与用户连接配对，恢复读取用户连接。

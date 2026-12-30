@@ -25,6 +25,12 @@ final class ControlRegistry {
         online.remove(clientId, session);
     }
 
+    /** @return 当前在线的控制连接；离线时返回 {@code null} */
+    ControlSession get(String clientId) {
+        return online.get(clientId);
+    }
+
+    /** @return 该 {@code clientId} 当前是否已有在线控制连接 */
     boolean isOnline(String clientId) {
         return online.containsKey(clientId);
     }

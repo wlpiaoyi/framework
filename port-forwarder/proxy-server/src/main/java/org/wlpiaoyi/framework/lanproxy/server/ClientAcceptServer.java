@@ -18,12 +18,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 客户端接入端口。监听线程只负责 {@code accept}，握手、认证和读循环放到虚拟线程。
  * <p>
- * 处理顺序固定为：TLS 1.3 握手 → 校验 ALPN → 读取 {@code AUTH} → 校验 token 摘要 →
+ * 同一 TLS 端口既接受控制连接，也接受数据连接。握手后的第一帧决定类型：
+ * {@code AUTH} 走控制连接认证；{@code CONNECT} 走数据连接配对。
+ * 控制连接顺序固定为：TLS 1.3 握手 → 校验 ALPN → 读取 {@code AUTH} → 校验 token 摘要 →
  * 登记在线 → 返回 {@code AUTH_OK}。任一步失败都关闭这条新连接，不影响已经在线的会话。
  * </p>
  */
@@ -34,19 +35,21 @@ final class ClientAcceptServer implements AutoCloseable {
     private final ServerTls tls;
     private final ClientStore clients;
     private final ControlRegistry registry;
+    private final MappingPortManager mappings;
     private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
     /** 握手超时后关闭对应 socket，避免单次读超时管不住整个握手过程。 */
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1,
             Thread.ofPlatform().daemon().name("lanproxy-tls-deadline-", 0).factory());
-    private final AtomicLong serial = new AtomicLong();
     private volatile SSLServerSocket listener;
     private volatile boolean closed;
 
-    ClientAcceptServer(ServerConfig config, ServerTls tls, ClientStore clients, ControlRegistry registry) {
+    ClientAcceptServer(ServerConfig config, ServerTls tls, ClientStore clients,
+                       ControlRegistry registry, MappingPortManager mappings) {
         this.config = config;
         this.tls = tls;
         this.clients = clients;
         this.registry = registry;
+        this.mappings = mappings;
         deadlines.setRemoveOnCancelPolicy(true);
     }
 
@@ -79,12 +82,10 @@ final class ClientAcceptServer implements AutoCloseable {
     }
 
     /**
-     * 处理一条新接入。认证失败或重复上线时关闭本连接；认证成功后阻塞读到对端结束。
+     * 处理一条新接入。先完成 TLS，再按第一帧分流到控制连接或数据连接。
      */
     private void handle(SSLSocket socket) {
         String peer = String.valueOf(socket.getRemoteSocketAddress());
-        ControlSession session = null;
-        String clientId = null;
         try {
             try {
                 handshake(socket);
@@ -92,18 +93,45 @@ final class ClientAcceptServer implements AutoCloseable {
             } catch (IOException e) {
                 log.warn("[lanproxy-server] tls-handshake-failed peer={} cause={}",
                         peer, e.getClass().getSimpleName());
+                closeQuietly(socket);
                 return;
             }
             log.info("[lanproxy-server] tls-handshake-ok peer={} protocol={} alpn={}",
                     peer, socket.getSession().getProtocol(), socket.getApplicationProtocol());
-            // 握手完成后才读应用帧；认证阶段沿用较短超时，避免未认证连接一直占着。
             socket.setSoTimeout(tls.handshakeTimeoutMillis());
-            ProxyMessage auth = ProxyFrameIO.read(socket.getInputStream());
-            if (auth == null || auth.type() != ProxyMessageType.AUTH) {
-                log.info("[lanproxy-server] auth-rejected peer={} reason=missing-auth", peer);
+            ProxyMessage first = ProxyFrameIO.read(socket.getInputStream());
+            if (first == null) {
+                closeQuietly(socket);
                 return;
             }
-            clientId = auth.uri();
+            if (first.type() == ProxyMessageType.AUTH) {
+                handleControl(socket, peer, first);
+                return;
+            }
+            if (first.type() == ProxyMessageType.CONNECT) {
+                handleData(socket, peer, first);
+                return;
+            }
+            log.info("[lanproxy-server] accept-rejected peer={} reason=unexpected-first-frame type={}",
+                    peer, first.type());
+            closeQuietly(socket);
+        } catch (SocketTimeoutException e) {
+            log.warn("[lanproxy-server] handshake-or-auth-timeout peer={} cause={}",
+                    peer, e.getClass().getSimpleName());
+            closeQuietly(socket);
+        } catch (ProxyProtocolException | IOException e) {
+            log.info("[lanproxy-server] accept-closed peer={} cause={}", peer, e.getClass().getSimpleName());
+            closeQuietly(socket);
+        }
+    }
+
+    /**
+     * 控制连接认证。成功后进入读循环；失败关闭本连接。
+     */
+    private void handleControl(SSLSocket socket, String peer, ProxyMessage auth) {
+        ControlSession session = null;
+        String clientId = auth.uri();
+        try {
             String token = new String(auth.payload(), StandardCharsets.UTF_8);
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-server] auth-frame clientId={} peer={} payloadBytes={}",
@@ -116,17 +144,15 @@ final class ClientAcceptServer implements AutoCloseable {
                 return;
             }
             session = new ControlSession(clientId, socket);
-            // 重复上线拒绝新连接，已登记的控制连接继续服务。
             if (!registry.tryRegister(clientId, session)) {
                 log.info("[lanproxy-server] auth-rejected clientId={} peer={} reason=already-online", clientId, peer);
                 session = null;
                 return;
             }
-            ProxyFrameIO.write(socket.getOutputStream(),
-                    new ProxyMessage(ProxyMessageType.AUTH_OK, serial.incrementAndGet(), clientId, new byte[0]));
+            session.send(new ProxyMessage(ProxyMessageType.AUTH_OK, session.nextSerial(), clientId, new byte[0]));
             log.info("[lanproxy-server] client-online clientId={} peer={}", clientId, peer);
             socket.setSoTimeout(0);
-            readUntilClosed(socket, clientId);
+            readControlUntilClosed(session);
         } catch (SocketTimeoutException e) {
             log.warn("[lanproxy-server] handshake-or-auth-timeout peer={} cause={}",
                     peer, e.getClass().getSimpleName());
@@ -136,6 +162,7 @@ final class ClientAcceptServer implements AutoCloseable {
         } finally {
             if (session != null) {
                 registry.unregister(clientId, session);
+                mappings.closeClientSessions(clientId);
                 session.close();
                 log.info("[lanproxy-server] client-offline clientId={} peer={}", clientId, peer);
             } else {
@@ -145,21 +172,101 @@ final class ClientAcceptServer implements AutoCloseable {
     }
 
     /**
-     * 认证成功后的控制连接读循环。阶段 2 只保持连接，心跳以外的帧记 DEBUG 后忽略。
+     * 认证成功后的控制连接读循环。处理客户端回报的会话失败 {@code DISCONNECT}。
      */
-    private void readUntilClosed(SSLSocket socket, String clientId) throws IOException {
-        var in = socket.getInputStream();
+    private void readControlUntilClosed(ControlSession session) throws IOException {
+        var in = session.socket().getInputStream();
         while (true) {
             ProxyMessage message = ProxyFrameIO.read(in);
             if (message == null) return;
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-server] control-frame clientId={} type={} payloadBytes={}",
-                        clientId, message.type(), message.payload().length);
+                        session.clientId(), message.type(), message.payload().length);
             }
             if (message.type() == ProxyMessageType.HEARTBEAT) {
                 continue;
             }
-            log.info("[lanproxy-server] control-ignored clientId={} type={}", clientId, message.type());
+            if (message.type() == ProxyMessageType.DISCONNECT) {
+                UserSession userSession = mappings.find(message.uri());
+                if (userSession != null && session.clientId().equals(userSession.clientId())) {
+                    userSession.close("client-disconnect");
+                    mappings.remove(userSession);
+                }
+                continue;
+            }
+            log.info("[lanproxy-server] control-ignored clientId={} type={}", session.clientId(), message.type());
+        }
+    }
+
+    /**
+     * 数据连接配对。URI 必须是 {@code sessionId@clientId}，载荷为同一 token。
+     * 校验通过后进入数据读循环，直到会话结束。
+     */
+    private void handleData(SSLSocket socket, String peer, ProxyMessage connect) {
+        UserSession session = null;
+        try {
+            String[] parts = connect.uri().split("@", 2);
+            if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+                log.info("[lanproxy-server] data-rejected peer={} reason=bad-uri", peer);
+                return;
+            }
+            String sessionId = parts[0];
+            String clientId = parts[1];
+            String token = new String(connect.payload(), StandardCharsets.UTF_8);
+            var record = clients.find(clientId);
+            ControlSession control = registry.get(clientId);
+            if (record.isEmpty() || control == null || !TokenDigest.matches(token, record.get().tokenHash())) {
+                log.info("[lanproxy-server] data-rejected clientId={} sessionId={} peer={} reason=invalid-credentials",
+                        safeClientId(clientId), sessionId, peer);
+                return;
+            }
+            socket.setSoTimeout(0);
+            session = mappings.pair(sessionId, clientId, socket);
+            if (session == null) {
+                log.info("[lanproxy-server] data-rejected clientId={} sessionId={} peer={} reason=unknown-session",
+                        clientId, sessionId, peer);
+                return;
+            }
+            readDataUntilClosed(socket, session);
+        } catch (ProxyProtocolException | IOException e) {
+            if (session != null) {
+                session.close("data-closed");
+            }
+            log.info("[lanproxy-server] data-closed peer={} cause={}", peer, e.getClass().getSimpleName());
+        } finally {
+            if (session != null) {
+                mappings.remove(session);
+                session.close("data-ended");
+            } else {
+                closeQuietly(socket);
+            }
+        }
+    }
+
+    private void readDataUntilClosed(SSLSocket socket, UserSession session) throws IOException {
+        var in = socket.getInputStream();
+        while (!session.isClosed()) {
+            ProxyMessage message = ProxyFrameIO.read(in);
+            if (message == null) return;
+            if (log.isDebugEnabled()) {
+                log.debug("[lanproxy-server] data-frame sessionId={} type={} payloadBytes={}",
+                        session.sessionId(), message.type(), message.payload().length);
+            }
+            if (message.type() == ProxyMessageType.HEARTBEAT) {
+                continue;
+            }
+            if (message.type() == ProxyMessageType.TRANSFER) {
+                if (!session.sessionId().equals(message.uri())) {
+                    throw new IOException("TRANSFER sessionId mismatch");
+                }
+                session.writeToUser(message.payload());
+                continue;
+            }
+            if (message.type() == ProxyMessageType.DISCONNECT) {
+                session.close("client-disconnect");
+                return;
+            }
+            throw new IOException("Unexpected data frame: " + message.type());
         }
     }
 

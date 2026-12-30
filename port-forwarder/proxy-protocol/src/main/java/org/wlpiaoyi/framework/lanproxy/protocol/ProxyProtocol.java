@@ -5,7 +5,8 @@ package org.wlpiaoyi.framework.lanproxy.protocol;
  * <p>
  * 帧布局为：4 字节大端 {@code length}，其后依次为 1 字节类型、8 字节序号、
  * 2 字节 URI 长度、UTF-8 URI 和载荷。{@code length} 统计的是本字段之后的 body 字节数。
- * 单帧 body 上限 1 MiB，更大的 TCP 读写由后续转发阶段拆成多帧。
+ * 单帧 body 上限 1 MiB。一次 socket 读取通常封成一帧 {@code TRANSFER}；
+ * 若读出的字节超过该 URI 下单帧可容纳的载荷，由 {@link TransferFrames} 拆成多帧。
  * </p>
  */
 public final class ProxyProtocol {
@@ -26,6 +27,10 @@ public final class ProxyProtocol {
     public static final int MAX_BODY_LENGTH = 1024 * 1024;
     /** URI 最大字节数，受 2 字节长度字段限制。 */
     public static final int MAX_URI_LENGTH = 0xFFFF;
+    /** 单次 socket 读取缓冲。读到多少就转发多少，不等待凑满。 */
+    public static final int READ_BUFFER_SIZE = 32 * 1024;
+    /** 用户连上映射端口后，等待数据连接配对的时限，单位毫秒。 */
+    public static final int PAIR_TIMEOUT_MILLIS = 10_000;
 
     /** 控制连接和数据连接的读空闲超时，单位秒。阶段 4 起用于心跳检测。 */
     public static final int READ_IDLE_SECONDS = 60;
