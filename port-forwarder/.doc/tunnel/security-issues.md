@@ -54,7 +54,7 @@ Docker 部署复核见 [§6](#6-docker-compose-部署-tunnel-server)。下面第
 
 ## 6. Docker Compose 部署 tunnel-server
 
-复核日期：2026-12-22。范围：`port-forwarder/.doc/cmd/docker/docker-compose.yml`、`.env.example`，以及 [tunnel-server-docker-compose.md](tunnel-server-docker-compose.md) 中的部署说明。对照了当前 `tunnel-server` 的监听、双向 TLS 和出站连接实现。未检查实际部署机的防火墙、文件权限、已安装镜像或正在使用的证书。
+复核日期：2026-12-22。范围：`port-forwarder/.doc/tunnel/cmd/docker/docker-compose.yml`、`.env.example`，以及 [tunnel-server-docker-compose.md](tunnel-server-docker-compose.md) 中的部署说明。对照了当前 `tunnel-server` 的监听、双向 TLS 和出站连接实现。未检查实际部署机的防火墙、文件权限、已安装镜像或正在使用的证书。
 
 **结论：这份 Compose 配置比默认容器收敛，适合作为内网 tunnel-server 的起点，但还不能直接视为已加固。** 容器没有获得 `privileged`、`docker.sock` 或宿主机根目录。剩余风险主要在进程权限、`30010` 的暴露范围、密钥库密码的可见性，以及受信客户端可指定任意转发目标。
 

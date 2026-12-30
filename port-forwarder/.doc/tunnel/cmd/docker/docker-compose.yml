@@ -1,7 +1,7 @@
 # 仅启动后端 tunnel-server，不启动 tunnel-client。
 # 将本文件、tunnel-server.jar、fw_config 和从 .env.example 复制的 .env 放在同一部署目录。
 # 在部署目录运行 docker compose up -d；用 docker compose logs -f tunnel-server 查看日志。
-# 完整部署步骤见 ../tunnel-server-docker-compose.md。
+# 完整部署步骤见 ../../tunnel-server-docker-compose.md。
 services:
   tunnel-server:
     # docker-compose ps 中 NAME 列显示的容器名，不是镜像名。改名后重新执行 docker-compose up -d。
