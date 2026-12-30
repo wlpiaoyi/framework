@@ -123,8 +123,8 @@ C:\Home\Developer\Tools\apache-maven\3.9.15\bin\mvn.cmd
 |---|---|---|---|
 | 1 | 工程骨架与协议 | 新模块能编译；帧能正确编解码 | 通过 |
 | 2 | TLS 接入与 token 校验 | 正确 token 能上线，错误 token 被拒绝 | 通过 |
-| 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 不通过 |
-| 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 未开始 |
+| 3 | 单客户端单映射转发 | 外部端口能转到内网 TCP 服务 | 通过 |
+| 4 | 多会话、断线与重连 | 并发访问、断开清理、客户端重连都正常 | 待验证 |
 | 5 | 多客户端与按文件存储 | 多个客户端互不影响，数据按目录中的 JSON 保存 | 未开始 |
 | 6 | 管理接口 | 不用页面，直接调接口就能完成登录、发 token、改映射 | 未开始 |
 | 7 | Web 管理台 | 浏览器里能完成登录、客户端、映射、统计 | 未开始 |
@@ -442,20 +442,20 @@ curl.exe http://127.0.0.1:18080/
 
 ### 阶段 3 结果
 
-记录时间：2026-12-30。状态：**不通过**。你问转发是否按技术文档第 6 节实现。帧布局、消息类型、`TRANSFER.uri=sessionId`、32 KiB 读缓冲已按第 6 节；第 6.1 节“超过单帧载荷再拆帧”原先没有单独实现，现已补上。第 6.3 节心跳按计划放在阶段 4。确认前不进入阶段 4。
+记录时间：2026-12-30。状态：**通过**。你已确认本阶段通过。转发按技术文档第 6 节实现；第 6.3 节心跳放到阶段 4。
 
 预置映射在 `fw_config/lanproxy/clients/office-a.json`：`18080 -> 127.0.0.1:18081`。token 明文仍在 `fw_config/lanproxy/client.json`。
 
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 内网服务可访问 | `curl http://127.0.0.1:18081/` 返回 `lanproxy-phase3-ok` | 待你确认 |
-| 2 | 服务器与客户端上线 | 服务器：`mapping-listen inetPort=18080`、`client-online clientId=office-a`；客户端：`auth-ok clientId=office-a` | 待你确认 |
-| 3 | 映射端口拿到内网响应 | `curl http://127.0.0.1:18080/` 返回 `lanproxy-phase3-ok` | 待你确认 |
-| 4 | HTTP 内容正确 | 映射端口响应与直接访问 `18081` 一致 | 待你确认 |
-| 5 | 内网服务停掉后进程仍在 | 停掉 `18081` 后访问 `18080` 失败；服务器、客户端仍在。重新拉起 `18081` 后映射端口再次返回页面内容 | 待你确认 |
-| 6 | 客户端离线后映射端口关闭连接 | 停掉客户端后访问 `18080` 失败；服务器日志：`user-rejected ... reason=client-offline` | 待你确认 |
-| 7 | 客户端本地无映射表 | `fw_config/lanproxy/client.json` 无 `mappings`、`lanHost`、`inetPort` | 待你确认 |
-| 8 | 注释和日志符合第 2 节 | 映射监听、会话建立/配对/关闭、内网失败均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 待你确认 |
+| 1 | 内网服务可访问 | `curl http://127.0.0.1:18081/` 返回 `lanproxy-phase3-ok` | 通过 |
+| 2 | 服务器与客户端上线 | 服务器：`mapping-listen inetPort=18080`、`client-online clientId=office-a`；客户端：`auth-ok clientId=office-a` | 通过 |
+| 3 | 映射端口拿到内网响应 | `curl http://127.0.0.1:18080/` 返回 `lanproxy-phase3-ok` | 通过 |
+| 4 | HTTP 内容正确 | 映射端口响应与直接访问 `18081` 一致 | 通过 |
+| 5 | 内网服务停掉后进程仍在 | 停掉 `18081` 后访问 `18080` 失败；服务器、客户端仍在。重新拉起 `18081` 后映射端口再次返回页面内容 | 通过 |
+| 6 | 客户端离线后映射端口关闭连接 | 停掉客户端后访问 `18080` 失败；服务器日志：`user-rejected ... reason=client-offline` | 通过 |
+| 7 | 客户端本地无映射表 | `fw_config/lanproxy/client.json` 无 `mappings`、`lanHost`、`inetPort` | 通过 |
+| 8 | 注释和日志符合第 2 节 | 映射监听、会话建立/配对/关闭、内网失败均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 通过 |
 
 本阶段改动：
 
@@ -491,6 +491,40 @@ curl.exe http://127.0.0.1:18080/
 - 并发访问说明
 - 断线与重连说明
 
+### 并发访问
+
+内网 HTTP 若用单线程 `http.server`，并发请求会排队。验证并发时请用可同时处理多连接的服务，例如：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:TEMP\lanproxy-http" | Out-Null
+Set-Content -Path "$env:TEMP\lanproxy-http\index.html" -Value "lanproxy-phase4-ok" -Encoding ascii
+@'
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+ThreadingHTTPServer(("127.0.0.1", 18081), SimpleHTTPRequestHandler).serve_forever()
+'@ | Set-Content -Path "$env:TEMP\lanproxy-http\serve.py" -Encoding ascii
+Start-Process -FilePath py -ArgumentList @('-3', "$env:TEMP\lanproxy-http\serve.py") -WindowStyle Hidden
+```
+
+然后同时访问映射端口：
+
+```powershell
+1..8 | ForEach-Object { Start-Job { curl.exe -sS --max-time 10 http://127.0.0.1:18080/ } } | Wait-Job | Receive-Job
+```
+
+每条请求都应返回与直接访问 `18081` 相同的内容。服务器日志里同一时刻会出现多个不同的 `sessionId`。
+
+### 断线与重连
+
+- 停掉内网服务后，已有或新的映射访问结束；服务器和客户端进程保持运行
+- 内网服务恢复后，新的映射访问再次成功
+- 停掉客户端后，映射端口拒绝新连接；再启动客户端后恢复转发
+- 客户端进程保持运行时，断开控制连接（例如停掉服务器再拉起）。旧的外部会话关闭；客户端按 1 秒起倍增、上限 60 秒重连，成功后间隔回到 1 秒
+- 控制连接和数据连接在写空闲时互发 `HEARTBEAT`；读空闲 60 秒关闭。用户映射连接 1200 秒无读写关闭。心跳细节默认在 DEBUG
+
+token 明文仍在 `fw_config/lanproxy/client.json`。映射仍只在 `fw_config/lanproxy/clients/office-a.json`。
+
 ### 你来验证
 
 | 序号 | 操作 | 期望 |
@@ -501,6 +535,7 @@ curl.exe http://127.0.0.1:18080/
 | 4 | 重启内网服务后再次访问 | 新的外部访问恢复成功 |
 | 5 | 停掉客户端再启动 | 能自动重新认证上线，映射端口再次可用 |
 | 6 | 人为断开控制连接 | 旧的外部会话被清掉，客户端随后重连成功 |
+| 7 | 查看本阶段注释和日志 | 符合第 2 节，日志无 token、密码、业务载荷 |
 
 ### 通过标准
 
@@ -513,14 +548,25 @@ curl.exe http://127.0.0.1:18080/
 
 ### 阶段 4 结果
 
+记录时间：2026-12-30。状态：**待验证**。确认前不进入阶段 5。
+
 | 序号 | 验证项 | 实测结果 | 状态 |
 |---|---|---|---|
-| 1 | 同端口多连接并发 |  | 未开始 |
-| 2 | 关闭一条连接不影响其余 |  | 未开始 |
-| 3 | 内网断开后对应外部连接结束 |  | 未开始 |
-| 4 | 内网恢复后新访问成功 |  | 未开始 |
-| 5 | 客户端重启后恢复转发 |  | 未开始 |
-| 6 | 控制连接断开后清理并重连 |  | 未开始 |
+| 1 | 同端口多连接并发 | 8 路同时 `curl http://127.0.0.1:18080/` 均返回 `lanproxy-phase4-ok`；日志中同时出现多个 `sessionId` | 待你确认 |
+| 2 | 关闭一条连接不影响其余 | 一条 keep-alive 连接保持期间，另一路 `curl` 仍返回页面；关掉该连接后再访问仍成功 | 待你确认 |
+| 3 | 内网断开后对应外部连接结束 | 停掉 `18081` 后访问 `18080` 得到空响应；服务器、客户端进程仍在 | 待你确认 |
+| 4 | 内网恢复后新访问成功 | 重新拉起 `18081` 后映射端口再次返回 `lanproxy-phase4-ok` | 待你确认 |
+| 5 | 客户端重启后恢复转发 | 停掉客户端后映射访问失败，日志 `user-rejected ... reason=client-offline`；再启动后 `auth-ok`，映射恢复 | 待你确认 |
+| 6 | 控制连接断开后清理并重连 | 保持中的用户连接在停掉服务器后读到结束；客户端日志 `reconnect-wait delayMillis=1000` 随后倍增；服务器起来后自动 `auth-ok`，映射再次返回页面 | 待你确认 |
+| 7 | 注释和日志符合第 2 节 | 多会话、心跳、空闲关闭、重连均有中文注释和 INFO 日志；日志未出现 token、密码或页面正文 | 待你确认 |
+
+本阶段改动：
+
+| 路径 | 内容 |
+|---|---|
+| `proxy-protocol` | `IdleKeepAlive`：写空闲心跳、读空闲关闭、用户连接空闲关闭 |
+| `proxy-server` | 多会话独立转发；会话关闭前刷出用户字节；控制/数据连接心跳 |
+| `proxy-client` | 多会话；控制连接断开后关闭内网会话并退避重连；心跳 |
 
 ## 8. 阶段 5：多客户端与按文件存储
 

@@ -5,9 +5,9 @@
   "mappings": [
     {
       "name": "内网站点",
-      "inetPort": 18080,
-      "lanHost": "127.0.0.1",
-      "lanPort": 18081
+      "inetPort": 8080,
+      "lanHost": "192.168.100.107",
+      "lanPort": 16522
     }
   ]
 }

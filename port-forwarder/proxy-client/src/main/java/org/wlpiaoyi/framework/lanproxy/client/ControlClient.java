@@ -3,9 +3,11 @@ package org.wlpiaoyi.framework.lanproxy.client;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.wlpiaoyi.framework.lanproxy.protocol.ConnectTarget;
+import org.wlpiaoyi.framework.lanproxy.protocol.IdleKeepAlive;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyFrameIO;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessage;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessageType;
+import org.wlpiaoyi.framework.lanproxy.protocol.ProxyProtocol;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyProtocolException;
 
 import javax.net.ssl.SSLSocket;
@@ -16,8 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 客户端控制连接。先完成 TLS，再发送 {@code AUTH}，收到 {@code AUTH_OK} 后保持读循环。
- * 收到 {@code CONNECT} 后按帧内目标连接内网，不查本地映射表。阶段 3 认证失败直接结束，不做自动重连。
- * 日志不输出 token。
+ * 收到 {@code CONNECT} 后按帧内目标连接内网，不查本地映射表。
+ * 控制连接断开时关闭全部内网会话。日志不输出 token。
  */
 final class ControlClient implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ControlClient.class);
@@ -28,6 +30,7 @@ final class ControlClient implements AutoCloseable {
     private final Object writeLock = new Object();
     private final ConcurrentHashMap<String, DataSession> sessions = new ConcurrentHashMap<>();
     private volatile SSLSocket socket;
+    private volatile IdleKeepAlive keepAlive;
 
     ControlClient(ClientConfig config, ClientTls tls) {
         this.config = config;
@@ -69,6 +72,7 @@ final class ControlClient implements AutoCloseable {
         }
         log.info("[lanproxy-client] auth-ok clientId={} server={}:{}",
                 config.clientId(), config.serverHost(), config.serverPort());
+        startKeepAlive();
     }
 
     /**
@@ -86,11 +90,16 @@ final class ControlClient implements AutoCloseable {
                 log.info("[lanproxy-client] control-closed clientId={}", config.clientId());
                 return;
             }
+            markRead();
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-client] control-frame clientId={} type={} payloadBytes={}",
                         config.clientId(), message.type(), message.payload().length);
             }
             if (message.type() == ProxyMessageType.HEARTBEAT) {
+                send(ProxyMessage.heartbeat(serial.incrementAndGet()));
+                if (log.isDebugEnabled()) {
+                    log.debug("[lanproxy-client] heartbeat-replied clientId={} channel=control", config.clientId());
+                }
                 continue;
             }
             if (message.type() == ProxyMessageType.CONNECT) {
@@ -138,22 +147,57 @@ final class ControlClient implements AutoCloseable {
         }
     }
 
+    private void startKeepAlive() {
+        IdleKeepAlive started = IdleKeepAlive.tunnel(
+                ProxyProtocol.CLIENT_WRITE_IDLE_SECONDS,
+                ProxyProtocol.READ_IDLE_SECONDS,
+                this::sendHeartbeat,
+                () -> {
+                    log.info("[lanproxy-client] control-idle clientId={} reason=read-idle", config.clientId());
+                    close();
+                });
+        this.keepAlive = started;
+        started.start();
+    }
+
     private void send(ProxyMessage message) throws IOException {
         SSLSocket connected = socket;
         if (connected == null) throw new IOException("Control connection is not established");
         synchronized (writeLock) {
             ProxyFrameIO.write(connected.getOutputStream(), message);
+            IdleKeepAlive current = keepAlive;
+            if (current != null) current.markWrite();
         }
     }
 
-    /** 关闭控制连接和全部用户会话。进程退出钩子和失败路径都可以调用。 */
+    private void sendHeartbeat() {
+        try {
+            send(ProxyMessage.heartbeat(serial.incrementAndGet()));
+            if (log.isDebugEnabled()) {
+                log.debug("[lanproxy-client] heartbeat-sent clientId={} channel=control", config.clientId());
+            }
+        } catch (IOException e) {
+            close();
+        }
+    }
+
+    private void markRead() {
+        IdleKeepAlive current = keepAlive;
+        if (current != null) current.markRead();
+    }
+
+    /** 关闭控制连接和全部用户会话。重连前和进程退出都可以调用。 */
     @Override
     public void close() {
+        IdleKeepAlive current = keepAlive;
+        keepAlive = null;
+        if (current != null) current.close();
         for (DataSession session : sessions.values()) {
             session.close("client-stop");
         }
         sessions.clear();
         SSLSocket connected = socket;
+        socket = null;
         if (connected == null) return;
         try {
             connected.close();

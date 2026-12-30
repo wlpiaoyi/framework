@@ -3,10 +3,14 @@ package org.wlpiaoyi.framework.lanproxy.client;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * {@code proxy-client} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/client.json}，连接服务器并完成 token 认证。
- * 阶段 3 认证成功后处理服务器下发的 {@code CONNECT}，按次连接内网。日志不输出 token。
+ * 认证成功后处理服务器下发的 {@code CONNECT}。控制连接失败或断开后关闭全部内网会话，再按退避重连。
+ * 日志不输出 token。
  */
 public final class ClientApp {
     private static final Logger log = LoggerFactory.getLogger(ClientApp.class);
@@ -14,25 +18,53 @@ public final class ClientApp {
     private ClientApp() {}
 
     public static void main(String[] args) {
-        ControlClient control = null;
+        AtomicBoolean running = new AtomicBoolean(true);
+        AtomicReference<ControlClient> current = new AtomicReference<>();
+        Object reconnectWait = new Object();
         try {
             ClientConfig config = ClientConfig.load();
             ClientTls tls = ClientTls.load(config.tls());
-            control = new ControlClient(config, tls);
             log.info("[lanproxy-client] loaded clientId={} server={}:{} trustStore={}",
                     config.clientId(), config.serverHost(), config.serverPort(), config.tls().trustStore());
-            ControlClient running = control;
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("[lanproxy-client] shutdown-start clientId={}", config.clientId());
-                running.close();
+                running.set(false);
+                ControlClient control = current.get();
+                if (control != null) control.close();
+                synchronized (reconnectWait) {
+                    reconnectWait.notifyAll();
+                }
             }, "lanproxy-client-shutdown"));
-            control.connectAndAuthenticate();
-            control.readUntilClosed();
-        } catch (Exception e) {
-            log.error("[lanproxy-client] startup-or-control-failed cause={}", e.getMessage(), e);
-            if (control != null) {
-                control.close();
+            ReconnectPolicy policy = new ReconnectPolicy();
+            while (running.get()) {
+                ControlClient control = new ControlClient(config, tls);
+                current.set(control);
+                try {
+                    control.connectAndAuthenticate();
+                    policy.reset();
+                    control.readUntilClosed();
+                } catch (Exception e) {
+                    if (running.get()) {
+                        log.info("[lanproxy-client] control-failed clientId={} cause={}",
+                                config.clientId(), e.getClass().getSimpleName());
+                    }
+                } finally {
+                    control.close();
+                    current.compareAndSet(control, null);
+                }
+                if (!running.get()) break;
+                int delay = policy.nextDelayMillis();
+                log.info("[lanproxy-client] reconnect-wait clientId={} delayMillis={}", config.clientId(), delay);
+                synchronized (reconnectWait) {
+                    if (running.get()) {
+                        reconnectWait.wait(delay);
+                    }
+                }
             }
+        } catch (Exception e) {
+            log.error("[lanproxy-client] startup-failed cause={}", e.getMessage(), e);
+            ControlClient control = current.get();
+            if (control != null) control.close();
             System.exit(1);
         }
     }

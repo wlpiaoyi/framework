@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.wlpiaoyi.framework.lanproxy.protocol.ConnectTarget;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessage;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessageType;
+import org.wlpiaoyi.framework.lanproxy.protocol.ProxyProtocol;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -19,8 +20,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 按客户端 JSON 中的映射监听 {@code inetPort}，并为每条用户连接建立会话。
- * 阶段 3 在进程启动时读取预置映射；客户端离线时仍保持端口监听，但立即关闭新的用户连接。
+ * 按客户端 JSON 中的映射监听 {@code inetPort}，并为每条用户连接建立独立会话。
+ * 同一映射端口可同时处理多条用户连接；每条会话有自己的 {@code sessionId} 和数据连接。
+ * 进程启动时读取预置映射；客户端离线时仍保持端口监听，但立即关闭新的用户连接。
+ * 控制连接断开时关闭该客户端当前全部用户会话，不影响其他映射端口的监听。
  */
 final class MappingPortManager implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(MappingPortManager.class);
@@ -71,6 +74,7 @@ final class MappingPortManager implements AutoCloseable {
         if (!session.attachData(dataSocket)) {
             return null;
         }
+        session.startKeepAlive(ProxyProtocol.SERVER_WRITE_IDLE_SECONDS, config.timeOut());
         log.info("[lanproxy-server] session-paired sessionId={} clientId={} inetPort={}",
                 sessionId, clientId, session.inetPort());
         return session;
@@ -144,6 +148,7 @@ final class MappingPortManager implements AutoCloseable {
                 session.close("pair-timeout");
                 return;
             }
+            // 配对完成后才读用户连接；同一端口上的其他会话继续各自转发。
             session.pumpUserToData();
         } catch (Exception e) {
             log.info("[lanproxy-server] session-failed sessionId={} clientId={} inetPort={} cause={}",

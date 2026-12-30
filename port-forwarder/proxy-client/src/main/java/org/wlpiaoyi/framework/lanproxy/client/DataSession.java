@@ -2,6 +2,7 @@ package org.wlpiaoyi.framework.lanproxy.client;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.wlpiaoyi.framework.lanproxy.protocol.IdleKeepAlive;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyFrameIO;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessage;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessageType;
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 客户端一条用户会话：内网连接加一条到服务器的数据连接。
+ * 每条会话独立 {@code sessionId}、数据连接和内网连接，同一客户端可同时维持多条。
  * 内网读循环把字节封成 {@code TRANSFER}；数据读循环把 {@code TRANSFER} 写回内网。
  * 关闭只会执行一次，并同时关掉这两条连接。
  */
@@ -33,8 +35,10 @@ final class DataSession {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicLong serial = new AtomicLong();
     private final Object dataWriteLock = new Object();
+    private final Object lanWriteLock = new Object();
     private volatile Socket lanSocket;
     private volatile SSLSocket dataSocket;
+    private volatile IdleKeepAlive keepAlive;
 
     DataSession(String sessionId, ClientConfig config, ClientTls tls, String lanHost, int lanPort) {
         this.sessionId = sessionId;
@@ -66,6 +70,7 @@ final class DataSession {
                 sessionId + "@" + config.clientId(),
                 config.token().getBytes(StandardCharsets.UTF_8)));
         log.info("[lanproxy-client] data-connect-ok sessionId={} clientId={}", sessionId, config.clientId());
+        startKeepAlive();
     }
 
     /** 启动内网到数据连接的读循环。数据连接读循环由调用方在当前线程执行。 */
@@ -86,15 +91,37 @@ final class DataSession {
         }
     }
 
+    private void startKeepAlive() {
+        IdleKeepAlive started = IdleKeepAlive.tunnel(
+                ProxyProtocol.CLIENT_WRITE_IDLE_SECONDS,
+                ProxyProtocol.READ_IDLE_SECONDS,
+                this::sendHeartbeat,
+                () -> {
+                    log.info("[lanproxy-client] session-idle sessionId={} reason=data-read-idle", sessionId);
+                    close("data-read-idle");
+                });
+        this.keepAlive = started;
+        if (closed.get()) {
+            started.close();
+            return;
+        }
+        started.start();
+    }
+
     private void readDataLoop(InputStream in) throws IOException {
         while (!closed.get()) {
             ProxyMessage message = ProxyFrameIO.read(in);
             if (message == null) return;
+            markRead();
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-client] data-frame sessionId={} type={} payloadBytes={}",
                         sessionId, message.type(), message.payload().length);
             }
             if (message.type() == ProxyMessageType.HEARTBEAT) {
+                send(ProxyMessage.heartbeat(serial.incrementAndGet()));
+                if (log.isDebugEnabled()) {
+                    log.debug("[lanproxy-client] heartbeat-replied sessionId={} channel=data", sessionId);
+                }
                 continue;
             }
             if (message.type() == ProxyMessageType.TRANSFER) {
@@ -103,10 +130,13 @@ final class DataSession {
                 }
                 Socket lan = lanSocket;
                 if (lan == null) return;
-                var out = lan.getOutputStream();
                 byte[] payload = message.payload();
-                out.write(payload);
-                out.flush();
+                synchronized (lanWriteLock) {
+                    if (lan.isClosed()) return;
+                    var out = lan.getOutputStream();
+                    out.write(payload);
+                    out.flush();
+                }
                 if (log.isDebugEnabled()) {
                     log.debug("[lanproxy-client] transfer sessionId={} direction=data-to-lan bytes={}",
                             sessionId, payload.length);
@@ -152,12 +182,35 @@ final class DataSession {
         if (data == null) throw new IOException("Data connection is not established");
         synchronized (dataWriteLock) {
             ProxyFrameIO.write(data.getOutputStream(), message);
+            IdleKeepAlive current = keepAlive;
+            if (current != null) current.markWrite();
         }
     }
 
-    /** 关闭内网连接和数据连接。重复调用是安全的。 */
+    private void sendHeartbeat() {
+        try {
+            send(ProxyMessage.heartbeat(serial.incrementAndGet()));
+            if (log.isDebugEnabled()) {
+                log.debug("[lanproxy-client] heartbeat-sent sessionId={} channel=data", sessionId);
+            }
+        } catch (IOException e) {
+            close("data-heartbeat-failed");
+        }
+    }
+
+    private void markRead() {
+        IdleKeepAlive current = keepAlive;
+        if (current != null) current.markRead();
+    }
+
+    /**
+     * 关闭内网连接和数据连接。先刷出尚未写完的内网字节，再通知对端。
+     * 重复调用是安全的。
+     */
     void close(String reason) {
         if (!closed.compareAndSet(false, true)) return;
+        IdleKeepAlive current = keepAlive;
+        if (current != null) current.close();
         SSLSocket data = dataSocket;
         if (data != null) {
             try {
@@ -171,9 +224,17 @@ final class DataSession {
         }
         Socket lan = lanSocket;
         if (lan != null) {
-            try {
-                lan.close();
-            } catch (IOException ignored) {
+            synchronized (lanWriteLock) {
+                try {
+                    if (!lan.isClosed()) {
+                        lan.getOutputStream().flush();
+                    }
+                } catch (IOException ignored) {
+                }
+                try {
+                    lan.close();
+                } catch (IOException ignored) {
+                }
             }
         }
         log.info("[lanproxy-client] session-closed sessionId={} reason={}", sessionId, reason);

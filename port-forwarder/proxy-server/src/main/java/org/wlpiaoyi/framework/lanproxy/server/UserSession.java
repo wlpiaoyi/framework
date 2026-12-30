@@ -2,6 +2,7 @@ package org.wlpiaoyi.framework.lanproxy.server;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.wlpiaoyi.framework.lanproxy.protocol.IdleKeepAlive;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyFrameIO;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessage;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessageType;
@@ -20,7 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * 一条外部用户会话：用户连接、数据连接，以及等待客户端回报配对。
  * 配对完成前不读取用户连接，避免 HTTP 请求在数据通道就绪前被吃掉。
- * 关闭可被用户读循环、数据读循环和控制连接断开并发触发，只会执行一次。
+ * 同一映射端口上的多条会话各自持有独立 {@code sessionId}、数据连接和读写循环，互不共用缓冲。
+ * 关闭可被用户读循环、数据读循环、空闲检测和控制连接断开并发触发，只会执行一次。
  */
 final class UserSession {
     private static final Logger log = LoggerFactory.getLogger(UserSession.class);
@@ -33,7 +35,10 @@ final class UserSession {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicLong serial = new AtomicLong();
     private final Object dataWriteLock = new Object();
+    private final Object userWriteLock = new Object();
     private volatile SSLSocket dataSocket;
+    private volatile IdleKeepAlive userIdle;
+    private volatile IdleKeepAlive dataKeepAlive;
 
     UserSession(String sessionId, String clientId, int inetPort, Socket userSocket) {
         this.sessionId = sessionId;
@@ -76,6 +81,48 @@ final class UserSession {
     }
 
     /**
+     * 配对完成后启动用户连接空闲检测和数据连接心跳。
+     * 用户连接 1200 秒无读写关闭；数据连接按服务器写空闲发心跳、读空闲断开。
+     */
+    void startKeepAlive(int serverWriteIdleSeconds, int readIdleSeconds) {
+        if (closed.get()) return;
+        IdleKeepAlive user = IdleKeepAlive.user(ProxyProtocol.USER_IDLE_SECONDS, () -> {
+            log.info("[lanproxy-server] session-idle sessionId={} clientId={} inetPort={} reason=user-idle",
+                    sessionId, clientId, inetPort);
+            close("user-idle");
+        });
+        IdleKeepAlive data = IdleKeepAlive.tunnel(
+                serverWriteIdleSeconds,
+                readIdleSeconds,
+                this::sendHeartbeat,
+                () -> {
+                    log.info("[lanproxy-server] session-idle sessionId={} clientId={} inetPort={} reason=data-read-idle",
+                            sessionId, clientId, inetPort);
+                    close("data-read-idle");
+                });
+        this.userIdle = user;
+        this.dataKeepAlive = data;
+        if (closed.get()) {
+            user.close();
+            data.close();
+            return;
+        }
+        user.start();
+        data.start();
+    }
+
+    /** 收到对端心跳后回以心跳。 */
+    void replyHeartbeat() throws IOException {
+        sendData(ProxyMessage.heartbeat(serial.incrementAndGet()));
+    }
+
+    /** 数据连接读到完整帧后刷新读空闲计时。 */
+    void markDataRead() {
+        IdleKeepAlive keepAlive = dataKeepAlive;
+        if (keepAlive != null) keepAlive.markRead();
+    }
+
+    /**
      * 配对完成后把用户字节封成 {@code TRANSFER} 写到数据连接，直到用户端结束。
      */
     void pumpUserToData() {
@@ -88,6 +135,7 @@ final class UserSession {
                 int read = in.read(buffer);
                 if (read < 0) break;
                 if (read == 0) continue;
+                markUserRead();
                 // 第 6.1 节：一次读通常一帧；超过单帧载荷上限时拆成多帧 TRANSFER，uri=sessionId。
                 for (byte[] payload : TransferFrames.split(buffer, 0, read, sessionId)) {
                     sendData(new ProxyMessage(ProxyMessageType.TRANSFER, serial.incrementAndGet(), sessionId, payload));
@@ -107,12 +155,16 @@ final class UserSession {
 
     /**
      * 把数据连接上的 {@code TRANSFER} 载荷写回用户连接。调用方已确认帧属于本会话。
+     * 关闭开始后，已经读出的载荷仍会写完并 flush，再关 socket。
      */
     void writeToUser(byte[] payload) throws IOException {
-        if (closed.get()) return;
-        OutputStream out = userSocket.getOutputStream();
-        out.write(payload);
-        out.flush();
+        synchronized (userWriteLock) {
+            if (userSocket.isClosed()) return;
+            OutputStream out = userSocket.getOutputStream();
+            out.write(payload);
+            out.flush();
+            markUserWrite();
+        }
         if (log.isDebugEnabled()) {
             log.debug("[lanproxy-server] transfer sessionId={} direction=data-to-user bytes={}",
                     sessionId, payload.length);
@@ -124,16 +176,42 @@ final class UserSession {
         if (data == null) throw new IOException("Data connection is not paired");
         synchronized (dataWriteLock) {
             ProxyFrameIO.write(data.getOutputStream(), message);
+            IdleKeepAlive keepAlive = dataKeepAlive;
+            if (keepAlive != null) keepAlive.markWrite();
         }
     }
 
+    /** 数据连接写空闲时发送心跳。失败则结束本会话。 */
+    private void sendHeartbeat() {
+        try {
+            sendData(ProxyMessage.heartbeat(serial.incrementAndGet()));
+            if (log.isDebugEnabled()) {
+                log.debug("[lanproxy-server] heartbeat-sent sessionId={} channel=data", sessionId);
+            }
+        } catch (IOException e) {
+            close("data-heartbeat-failed");
+        }
+    }
+
+    private void markUserRead() {
+        IdleKeepAlive keepAlive = userIdle;
+        if (keepAlive != null) keepAlive.markRead();
+    }
+
+    private void markUserWrite() {
+        IdleKeepAlive keepAlive = userIdle;
+        if (keepAlive != null) keepAlive.markWrite();
+    }
+
     /**
-     * 结束本会话：先尽量通知对端，再关闭用户连接和数据连接。
+     * 结束本会话：停止空闲检测，尽量把已写出的用户字节刷出，再通知对端并关闭连接。
      * 控制连接不在这里关闭。
      */
     void close(String reason) {
         if (!closed.compareAndSet(false, true)) return;
         paired.countDown();
+        stopKeepAlive(userIdle);
+        stopKeepAlive(dataKeepAlive);
         SSLSocket data = dataSocket;
         if (data != null) {
             try {
@@ -145,9 +223,17 @@ final class UserSession {
             } catch (IOException ignored) {
             }
         }
-        try {
-            userSocket.close();
-        } catch (IOException ignored) {
+        synchronized (userWriteLock) {
+            try {
+                if (!userSocket.isClosed()) {
+                    userSocket.getOutputStream().flush();
+                }
+            } catch (IOException ignored) {
+            }
+            try {
+                userSocket.close();
+            } catch (IOException ignored) {
+            }
         }
         log.info("[lanproxy-server] session-closed sessionId={} clientId={} inetPort={} reason={}",
                 sessionId, clientId, inetPort, reason);
@@ -155,5 +241,9 @@ final class UserSession {
 
     boolean isClosed() {
         return closed.get();
+    }
+
+    private static void stopKeepAlive(IdleKeepAlive keepAlive) {
+        if (keepAlive != null) keepAlive.close();
     }
 }

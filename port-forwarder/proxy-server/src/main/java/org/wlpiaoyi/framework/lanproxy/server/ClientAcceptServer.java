@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyFrameIO;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessage;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyMessageType;
+import org.wlpiaoyi.framework.lanproxy.protocol.ProxyProtocol;
 import org.wlpiaoyi.framework.lanproxy.protocol.ProxyProtocolException;
 import org.wlpiaoyi.framework.lanproxy.protocol.TokenDigest;
 
@@ -25,7 +26,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 同一 TLS 端口既接受控制连接，也接受数据连接。握手后的第一帧决定类型：
  * {@code AUTH} 走控制连接认证；{@code CONNECT} 走数据连接配对。
  * 控制连接顺序固定为：TLS 1.3 握手 → 校验 ALPN → 读取 {@code AUTH} → 校验 token 摘要 →
- * 登记在线 → 返回 {@code AUTH_OK}。任一步失败都关闭这条新连接，不影响已经在线的会话。
+ * 登记在线 → 返回 {@code AUTH_OK} → 启动心跳。任一步失败都关闭这条新连接，不影响已经在线的会话。
+ * 控制连接断开或读空闲后，注销在线状态并关闭该客户端全部用户会话。
  * </p>
  */
 final class ClientAcceptServer implements AutoCloseable {
@@ -152,6 +154,7 @@ final class ClientAcceptServer implements AutoCloseable {
             session.send(new ProxyMessage(ProxyMessageType.AUTH_OK, session.nextSerial(), clientId, new byte[0]));
             log.info("[lanproxy-server] client-online clientId={} peer={}", clientId, peer);
             socket.setSoTimeout(0);
+            session.startKeepAlive(ProxyProtocol.SERVER_WRITE_IDLE_SECONDS, config.timeOut());
             readControlUntilClosed(session);
         } catch (SocketTimeoutException e) {
             log.warn("[lanproxy-server] handshake-or-auth-timeout peer={} cause={}",
@@ -179,11 +182,16 @@ final class ClientAcceptServer implements AutoCloseable {
         while (true) {
             ProxyMessage message = ProxyFrameIO.read(in);
             if (message == null) return;
+            session.markRead();
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-server] control-frame clientId={} type={} payloadBytes={}",
                         session.clientId(), message.type(), message.payload().length);
             }
             if (message.type() == ProxyMessageType.HEARTBEAT) {
+                session.send(ProxyMessage.heartbeat(session.nextSerial()));
+                if (log.isDebugEnabled()) {
+                    log.debug("[lanproxy-server] heartbeat-replied clientId={} channel=control", session.clientId());
+                }
                 continue;
             }
             if (message.type() == ProxyMessageType.DISCONNECT) {
@@ -248,11 +256,16 @@ final class ClientAcceptServer implements AutoCloseable {
         while (!session.isClosed()) {
             ProxyMessage message = ProxyFrameIO.read(in);
             if (message == null) return;
+            session.markDataRead();
             if (log.isDebugEnabled()) {
                 log.debug("[lanproxy-server] data-frame sessionId={} type={} payloadBytes={}",
                         session.sessionId(), message.type(), message.payload().length);
             }
             if (message.type() == ProxyMessageType.HEARTBEAT) {
+                session.replyHeartbeat();
+                if (log.isDebugEnabled()) {
+                    log.debug("[lanproxy-server] heartbeat-replied sessionId={} channel=data", session.sessionId());
+                }
                 continue;
             }
             if (message.type() == ProxyMessageType.TRANSFER) {

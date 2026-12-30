@@ -8,7 +8,7 @@ import java.nio.file.Path;
 /**
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
- * 并按 {@code dataFile} 中的预置映射启动对外端口。阶段 3 不做管理 HTTP。
+ * 并按 {@code dataFile} 中的预置映射启动对外端口。阶段 4 支持同一端口多会话、心跳和断线清理。管理 HTTP 仍不做。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);
