@@ -3,12 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>lanproxy</title>
   <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
 </head>
 <body class="login-body" data-title-key="loginTitle">
   <main class="login-card">
     <div class="lang-switch">
+      <label class="toolbar-lang" for="theme-select">
+        <span data-i18n="theme">Theme</span>
+        <select id="theme-select">
+          <option value="system" data-i18n="themeSystem">System</option>
+          <option value="light" data-i18n="themeLight">Light</option>
+          <option value="dark" data-i18n="themeDark">Dark</option>
+        </select>
+      </label>
       <label class="toolbar-lang" for="lang-select">
         <span data-i18n="language">Language</span>
         <select id="lang-select">

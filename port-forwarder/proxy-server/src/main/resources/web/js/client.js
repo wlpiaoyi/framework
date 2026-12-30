@@ -26,6 +26,7 @@
 
   async function boot() {
     LanproxyI18n.bindSwitcher();
+    LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
     document.getElementById("logout-btn").addEventListener("click", async function () {
       try {

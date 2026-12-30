@@ -8,6 +8,7 @@
 
   async function boot() {
     LanproxyI18n.bindSwitcher();
+    LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
     try {
       await LanproxyApi.request("/client/list", {});

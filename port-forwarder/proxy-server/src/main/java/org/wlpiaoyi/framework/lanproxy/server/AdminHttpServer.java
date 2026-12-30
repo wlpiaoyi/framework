@@ -45,6 +45,7 @@ final class AdminHttpServer implements AutoCloseable {
             "/css/app.css",
             "/js/api.js",
             "/js/i18n.js",
+            "/js/theme.js",
             "/js/login.js",
             "/js/app.js",
             "/js/clients.js",

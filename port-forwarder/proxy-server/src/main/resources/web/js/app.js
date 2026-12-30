@@ -18,6 +18,7 @@
 
   async function boot() {
     LanproxyI18n.bindSwitcher();
+    LanproxyTheme.bindSwitcher();
     await LanproxyI18n.load(LanproxyI18n.detectLanguage());
     LanproxyClients.bind();
     LanproxyMetrics.bind();
