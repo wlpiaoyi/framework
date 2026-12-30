@@ -9,7 +9,7 @@ import java.nio.file.Path;
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
  * 扫描 {@code dataFile} 目录并按每个客户端一份 JSON 启动映射端口，再启动本机管理 HTTP。
- * 阶段 6 提供登录、客户端、映射和统计接口；完整 HTML 管理台仍不做。
+ * 阶段 7 同时提供管理 HTTP 接口和本机 HTML 管理台。
  */
 public final class ServerApp {
     private static final Logger log = LoggerFactory.getLogger(ServerApp.class);

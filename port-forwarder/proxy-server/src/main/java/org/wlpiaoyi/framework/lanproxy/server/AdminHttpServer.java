@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -19,15 +20,16 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 本机管理 HTTP。业务接口全部是 {@code POST} + JSON。
+ * 本机管理 HTTP。{@code GET} 返回 {@code web/} 下的登录页、管理台和静态资源；业务接口全部是 {@code POST} + JSON。
  * 登录成功后只把会话令牌放进 {@code HttpOnly} Cookie，响应体不回传该令牌。
  * 同一时刻只保留一个管理员会话；新登录会使旧会话失效。未登录业务接口返回 {@code 40100}。
- * 本阶段不提供 HTML 页面；未知路径包括已废弃的 {@code /config/update} 返回 {@code 40400}。
+ * 未登录访问 {@code /app.html} 时重定向到登录页。静态路径拒绝 {@code ..}。未知接口包括已废弃的 {@code /config/update} 返回 {@code 40400}。
  */
 final class AdminHttpServer implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(AdminHttpServer.class);
@@ -35,6 +37,21 @@ final class AdminHttpServer implements AutoCloseable {
     private static final String COOKIE_NAME = "token";
     /** 管理接口响应使用普通 Gson，避免仓库默认适配器把 Long 写成字符串。 */
     private static final Gson RESPONSE_JSON = new Gson();
+    /** 允许输出的静态资源。其它路径一律按不存在处理，避免把 JAR 里的其它文件暴露出去。 */
+    private static final Set<String> STATIC_FILES = Set.of(
+            "/index.html",
+            "/app.html",
+            "/css/app.css",
+            "/js/api.js",
+            "/js/i18n.js",
+            "/js/login.js",
+            "/js/app.js",
+            "/js/clients.js",
+            "/js/mappings.js",
+            "/js/metrics.js",
+            "/i18n/zh-CN.json",
+            "/i18n/en.json"
+    );
 
     private final ServerConfig.AdminConfig admin;
     private final AdminService service;
@@ -69,12 +86,17 @@ final class AdminHttpServer implements AutoCloseable {
     }
 
     /**
-     * 分发一次管理请求。先按方法和路径决定接口，再校验会话，最后写出统一 JSON。
+     * 分发一次管理请求。{@code GET} 走静态页面；{@code POST} 走业务接口。
+     * 业务接口先校验会话，再写出统一 JSON。
      */
     private void handle(HttpExchange exchange) {
         String path = exchange.getRequestURI().getPath();
         String method = exchange.getRequestMethod();
         try {
+            if ("GET".equals(method)) {
+                serveStatic(exchange, path);
+                return;
+            }
             if (!"POST".equals(method)) {
                 write(exchange, 404, 40400, "not found", null, null);
                 return;
@@ -156,10 +178,91 @@ final class AdminHttpServer implements AutoCloseable {
 
     /** 除登录外，业务接口都必须带上当前有效会话 Cookie。 */
     private void requireSession(HttpExchange exchange) {
+        if (!hasSession(exchange)) {
+            throw AdminException.unauthorized();
+        }
+    }
+
+    /** @return 请求 Cookie 与当前唯一管理员会话一致时返回 {@code true} */
+    private boolean hasSession(HttpExchange exchange) {
         String current = sessionToken.get();
         String cookie = readCookie(exchange);
-        if (current == null || cookie == null || !constantTimeEquals(current, cookie)) {
-            throw AdminException.unauthorized();
+        return current != null && cookie != null && constantTimeEquals(current, cookie);
+    }
+
+    /**
+     * 输出登录页、管理台和静态资源。根路径返回登录页。
+     * {@code /app.html} 未登录时重定向到 {@code /}。路径含 {@code ..} 或不在白名单中时返回 404。
+     */
+    private void serveStatic(HttpExchange exchange, String rawPath) throws IOException {
+        String path = normalizeStaticPath(rawPath);
+        if (path == null) {
+            writePlain(exchange, 404, "text/plain; charset=utf-8", "not found");
+            return;
+        }
+        if ("/".equals(path)) {
+            path = "/index.html";
+        }
+        if ("/app.html".equals(path) && !hasSession(exchange)) {
+            exchange.getResponseHeaders().set("Location", "/");
+            exchange.sendResponseHeaders(302, -1);
+            return;
+        }
+        if (!STATIC_FILES.contains(path)) {
+            writePlain(exchange, 404, "text/plain; charset=utf-8", "not found");
+            return;
+        }
+        byte[] body;
+        try (InputStream in = AdminHttpServer.class.getResourceAsStream("/web" + path)) {
+            if (in == null) {
+                log.error("[lanproxy-server] admin-static-missing path={}", path);
+                writePlain(exchange, 404, "text/plain; charset=utf-8", "not found");
+                return;
+            }
+            body = in.readAllBytes();
+        }
+        exchange.getResponseHeaders().set("Content-Type", contentType(path));
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("[lanproxy-server] admin-static path={} bytes={}", path, body.length);
+        }
+    }
+
+    /**
+     * 规范化静态路径。解码后若出现 {@code ..}、反斜杠或空段以外的异常形式，返回 {@code null}。
+     */
+    private static String normalizeStaticPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) return "/";
+        String decoded;
+        try {
+            decoded = URLDecoder.decode(rawPath, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        if (decoded.contains("..") || decoded.contains("\\") || decoded.contains("//")) {
+            return null;
+        }
+        return decoded;
+    }
+
+    private static String contentType(String path) {
+        if (path.endsWith(".html")) return "text/html; charset=utf-8";
+        if (path.endsWith(".css")) return "text/css; charset=utf-8";
+        if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
+        if (path.endsWith(".json")) return "application/json; charset=utf-8";
+        return "application/octet-stream";
+    }
+
+    private void writePlain(HttpExchange exchange, int status, String contentType, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
         }
     }
 
