@@ -33,7 +33,7 @@ public class Security {
         // 若配置尚未加载，主动加载一次
         if (ForwardUtils.getCONFIG_MAP() == null) {
             try {
-                ForwardUtils.loadMap(type == 0 ? ForwardUtils.ConfigSide.RESPONSE : ForwardUtils.ConfigSide.REQUEST);
+                ForwardUtils.loadMap(type == 0 ? ForwardUtils.ConfigSide.TUNNEL_RESPONSE : ForwardUtils.ConfigSide.TUNNEL_REQUEST);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }

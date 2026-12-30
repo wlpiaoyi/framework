@@ -57,3 +57,5 @@ lab/iotda/target/
 .logs/
 logs/
 fw_config/forwarding/tls-prod/
+port-forwarder/tunnel-server/target/
+port-forwarder/tunnel-client/target

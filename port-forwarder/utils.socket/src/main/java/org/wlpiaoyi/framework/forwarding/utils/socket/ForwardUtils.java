@@ -21,8 +21,8 @@ public class ForwardUtils {
 //    public static final int BUFF_CACHE_SIZE = 1024 * 1024 * 10;
 
     public enum ConfigSide {
-        REQUEST("fw_config/forwarding/request.json"),
-        RESPONSE("fw_config/forwarding/response.json");
+        TUNNEL_REQUEST("fw_config/forwarding/request.json"),
+        TUNNEL_RESPONSE("fw_config/forwarding/response.json");
 
         private final String path;
 
@@ -77,9 +77,9 @@ public class ForwardUtils {
         Object value = config.get("outputMode");
         if ("logs".equals(value)) return OutputMode.LOGS;
         if ("silent".equals(value)) return OutputMode.SILENT;
-        if ("dashboard".equals(value) && side == ConfigSide.REQUEST) return OutputMode.DASHBOARD;
+        if ("dashboard".equals(value) && side == ConfigSide.TUNNEL_REQUEST) return OutputMode.DASHBOARD;
 
-        String choices = side == ConfigSide.REQUEST ? "logs, dashboard or silent" : "logs or silent";
+        String choices = side == ConfigSide.TUNNEL_REQUEST ? "logs, dashboard or silent" : "logs or silent";
         throw new IOException("Expected outputMode to be " + choices + " in " + side.path);
     }
 
@@ -115,16 +115,16 @@ public class ForwardUtils {
                 }
             }
         }
-        throw new IOException("Expected host:port or [IPv6]:port in " + ConfigSide.REQUEST.path);
+        throw new IOException("Expected host:port or [IPv6]:port in " + ConfigSide.TUNNEL_REQUEST.path);
     }
 
     /** response 必须显式选择监听地址；这里解析本地绑定地址，不读取 request 的 Hub 地址。 */
     public static InetSocketAddress getResponseBindEndpoint() throws IOException {
         if (!(CONFIG_MAP.get("bindAddress") instanceof String host) || host.isBlank()) {
-            throw new IOException("Expected an explicit bindAddress in " + ConfigSide.RESPONSE.path);
+            throw new IOException("Expected an explicit bindAddress in " + ConfigSide.TUNNEL_RESPONSE.path);
         }
         var address = new InetSocketAddress(host, getResponseListenPort());
-        if (address.isUnresolved()) throw new IOException("Cannot resolve bindAddress in " + ConfigSide.RESPONSE.path);
+        if (address.isUnresolved()) throw new IOException("Cannot resolve bindAddress in " + ConfigSide.TUNNEL_RESPONSE.path);
         return address;
     }
 
@@ -135,7 +135,7 @@ public class ForwardUtils {
             double value = number.doubleValue();
             if (value >= 1 && value <= 65535 && value == Math.rint(value)) return (int) value;
         }
-        throw new IOException("Expected an integer port from 1 to 65535 in " + ConfigSide.RESPONSE.path);
+        throw new IOException("Expected an integer port from 1 to 65535 in " + ConfigSide.TUNNEL_RESPONSE.path);
     }
 
     /**

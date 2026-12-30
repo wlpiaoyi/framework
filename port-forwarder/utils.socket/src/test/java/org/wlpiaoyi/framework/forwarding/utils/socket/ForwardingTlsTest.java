@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.*;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.REQUEST;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.RESPONSE;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_REQUEST;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_RESPONSE;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol.TLS_V2;
 
 public class ForwardingTlsTest {
@@ -68,9 +68,9 @@ public class ForwardingTlsTest {
         random.nextBytes(download);
 
         try (var hub = new ForwardingTransport(1, 1);
-             var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+             var socket = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2), (session, writer) -> new Reader(writer) {
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 5000, TLS_V2), (session, writer) -> new Reader(writer) {
                         private final BufferCaches frame = new BufferCaches();
 
                         @Override public int read(int id, byte[] bytes, int len) {
@@ -127,9 +127,9 @@ public class ForwardingTlsTest {
     public void v2HubRejectsTls12BeforeCreatingReader() throws Exception {
         var readers = new AtomicInteger();
         try (var hub = new ForwardingTransport(1, 1);
-             var socket = tls(REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+             var socket = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 5000, TLS_V2),
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 5000, TLS_V2),
                     (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
             socket.setEnabledProtocols(new String[]{"TLSv1.2"});
             socket.setSoTimeout(5000);
@@ -154,7 +154,7 @@ public class ForwardingTlsTest {
                 }
             }, () -> {}, () -> {}).port();
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 1500, TLS_V2),
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 1500, TLS_V2),
                     (session, writer) -> {
                         readers.incrementAndGet();
                         return proxy(session, writer, LOOPBACK, targetPort, null);
@@ -175,7 +175,7 @@ public class ForwardingTlsTest {
                 assertRejected(socket, hubPort);
             }
             await(() -> hub.activeSessions() == 0);
-            try (var socket = tls(REQUEST, "untrusted", "trusted-hub", 3000, TLS_V2).newClientSocket()) {
+            try (var socket = tls(TUNNEL_REQUEST, "untrusted", "trusted-hub", 3000, TLS_V2).newClientSocket()) {
                 assertRejected(socket, hubPort);
             }
             await(() -> hub.activeSessions() == 0);
@@ -192,7 +192,7 @@ public class ForwardingTlsTest {
             assertEquals(0, readers.get());
             assertEquals(0, targetConnections.get());
 
-            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
+            var requestTls = tls(TUNNEL_REQUEST, "request", "trusted-hub", 3000, TLS_V2);
             int requestPort = request.listen(0, 0, (session, writer) -> proxy(session, writer, "localhost", hubPort, requestTls),
                     () -> {}, () -> {}).port();
             try (var client = localClient(requestPort)) {
@@ -212,9 +212,9 @@ public class ForwardingTlsTest {
         var readers = new AtomicInteger();
         try (var hub = new ForwardingTransport(1, 1)) {
             int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 3000, TLS_V2),
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 3000, TLS_V2),
                     (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
-            var legacy = tls(REQUEST, "request", "trusted-hub", 3000);
+            var legacy = tls(TUNNEL_REQUEST, "request", "trusted-hub", 3000);
             try (var socket = legacy.newClientSocket()) {
                 assertRejected(socket, port);
             }
@@ -236,14 +236,14 @@ public class ForwardingTlsTest {
         try (var hub = new ForwardingTransport(1, 1);
              var request = new ForwardingTransport(1, 1)) {
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 3000),
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 3000),
                     (session, writer) -> new Reader(writer) {
                         @Override public int read(int id, byte[] bytes, int len) {
                             legacyReads.incrementAndGet();
                             return super.read(id, bytes, len);
                         }
                     }, () -> {}, () -> {}).port();
-            var requestTls = tls(REQUEST, "request", "trusted-hub", 3000, TLS_V2);
+            var requestTls = tls(TUNNEL_REQUEST, "request", "trusted-hub", 3000, TLS_V2);
             int port = request.listen(0, 0, (session, writer) -> proxy(session, writer, "localhost", hubPort, requestTls),
                     () -> {}, () -> {}).port();
             try (var client = localClient(port)) {
@@ -273,10 +273,10 @@ public class ForwardingTlsTest {
         try (var hub = new ForwardingTransport(1, 1);
              var request = new ForwardingTransport(1, 1)) {
             int hubPort = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
-                    tls(RESPONSE, "hub", "trusted-request", 3000),
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 3000),
                     (session, writer) -> { readers.incrementAndGet(); return new Reader(writer); }, () -> {}, () -> {}).port();
-            var trusted = tls(REQUEST, "request", "trusted-hub", 3000);
-            var wrongTrust = tls(REQUEST, "request", "wrong-trust", 3000);
+            var trusted = tls(TUNNEL_REQUEST, "request", "trusted-hub", 3000);
+            var wrongTrust = tls(TUNNEL_REQUEST, "request", "wrong-trust", 3000);
             for (int port : new int[]{
                     request.listen(0, 0, (s, writer) -> proxy(s, writer, LOOPBACK, hubPort, trusted), () -> {}, () -> {}).port(),
                     request.listen(0, 0, (s, writer) -> proxy(s, writer, "localhost", hubPort, wrongTrust), () -> {}, () -> {}).port()}) {
@@ -294,7 +294,7 @@ public class ForwardingTlsTest {
         try (var silentHub = new ServerSocket(0, 10, InetAddress.getByName(LOOPBACK));
              var request = new ForwardingTransport(1, 1)) {
             silentHub.setSoTimeout(5000);
-            var credentials = tls(REQUEST, "request", "trusted-hub", 500);
+            var credentials = tls(TUNNEL_REQUEST, "request", "trusted-hub", 500);
             int port = request.listen(0, 0,
                     (session, writer) -> proxy(session, writer, "localhost", silentHub.getLocalPort(), credentials),
                     () -> {}, () -> {}).port();
@@ -307,16 +307,16 @@ public class ForwardingTlsTest {
 
     @Test
     public void missingCredentialsOrInvalidTimeoutsFailClosed() throws Exception {
-        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of(), RESPONSE, name -> PASSWORD));
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of(), TUNNEL_RESPONSE, name -> PASSWORD));
         assertThrows(IOException.class, () -> ForwardingTls.fromConfig(
-                Map.of("tls", Map.of("enabled", true)), RESPONSE, name -> PASSWORD));
+                Map.of("tls", Map.of("enabled", true)), TUNNEL_RESPONSE, name -> PASSWORD));
         var settings = Map.of("keyStore", store("request").toString(), "trustStore", store("trusted-hub").toString(),
                 "keyStorePasswordEnv", "KEY_PASSWORD", "trustStorePasswordEnv", "TRUST_PASSWORD");
-        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), REQUEST, name -> null));
-        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), REQUEST, name -> "wrong"));
-        assertThrows(IOException.class, () -> tls(RESPONSE, "hub", "request", 1000));
-        assertThrows(IOException.class, () -> tls(RESPONSE, "trusted-hub", "trusted-request", 1000));
-        assertThrows(IOException.class, () -> tls(REQUEST, "request", "trusted-hub", 0));
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), TUNNEL_REQUEST, name -> null));
+        assertThrows(IOException.class, () -> ForwardingTls.fromConfig(Map.of("tls", settings), TUNNEL_REQUEST, name -> "wrong"));
+        assertThrows(IOException.class, () -> tls(TUNNEL_RESPONSE, "hub", "request", 1000));
+        assertThrows(IOException.class, () -> tls(TUNNEL_RESPONSE, "trusted-hub", "trusted-request", 1000));
+        assertThrows(IOException.class, () -> tls(TUNNEL_REQUEST, "request", "trusted-hub", 0));
     }
 
     @Test

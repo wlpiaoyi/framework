@@ -72,7 +72,7 @@ public final class ForwardingTls {
             }
         }
         int handshake = timeout(tls, "handshakeTimeoutMillis");
-        int connect = side == ForwardUtils.ConfigSide.REQUEST ? timeout(tls, "connectTimeoutMillis") : 0;
+        int connect = side == ForwardUtils.ConfigSide.TUNNEL_REQUEST ? timeout(tls, "connectTimeoutMillis") : 0;
         char[] keyPassword = password(tls, "keyStorePasswordEnv", environment);
         try {
             char[] trustPassword = password(tls, "trustStorePasswordEnv", environment);
@@ -137,7 +137,7 @@ public final class ForwardingTls {
     }
 
     SSLServerSocket newListener(InetSocketAddress address) throws IOException {
-        if (side != ForwardUtils.ConfigSide.RESPONSE) throw new IllegalStateException("Expected Hub TLS credentials");
+        if (side != ForwardUtils.ConfigSide.TUNNEL_RESPONSE) throw new IllegalStateException("Expected Hub TLS credentials");
         var listener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
         try {
             var parameters = listener.getSSLParameters();
@@ -158,7 +158,7 @@ public final class ForwardingTls {
     }
 
     SSLSocket newClientSocket() throws IOException {
-        if (side != ForwardUtils.ConfigSide.REQUEST) throw new IllegalStateException("Expected request TLS credentials");
+        if (side != ForwardUtils.ConfigSide.TUNNEL_REQUEST) throw new IllegalStateException("Expected request TLS credentials");
         var socket = (SSLSocket) context.getSocketFactory().createSocket();
         try {
             var parameters = socket.getSSLParameters();

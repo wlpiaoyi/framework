@@ -33,7 +33,7 @@ final class ForwardingConfigLoader {
 
     static Map<?, ?> load(Path path, ForwardUtils.ConfigSide side) throws IOException {
         Map<?, ?> config = readObject(path);
-        if (side == ForwardUtils.ConfigSide.RESPONSE) {
+        if (side == ForwardUtils.ConfigSide.TUNNEL_RESPONSE) {
             return Collections.unmodifiableMap(config);
         }
         if (!(config.get("dict") instanceof Map<?, ?> dict)) {

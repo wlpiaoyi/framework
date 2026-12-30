@@ -32,7 +32,7 @@ public class Server implements AutoCloseable {
      */
     public void run() throws IOException, InterruptedException {
         var address = ForwardUtils.getResponseBindEndpoint();
-        var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.RESPONSE);
+        var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.TUNNEL_RESPONSE);
         var wireProtocol = tls.map(ForwardingTls::wireProtocol).orElse(ForwardingWireProtocol.LEGACY_V1);
         int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
         String mode = tls.isPresent() ? "mTLS" : "TCP (no mTLS)";

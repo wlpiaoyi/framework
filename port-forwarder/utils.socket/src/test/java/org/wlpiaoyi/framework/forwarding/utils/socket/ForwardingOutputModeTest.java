@@ -7,8 +7,8 @@ import java.util.Collections;
 import java.util.Map;
 
 import static org.junit.Assert.*;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.REQUEST;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.RESPONSE;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_REQUEST;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_RESPONSE;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.DASHBOARD;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.LOGS;
 import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.OutputMode.SILENT;
@@ -18,34 +18,34 @@ import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.resolv
 public class ForwardingOutputModeTest {
     @Test
     public void defaultsToLogsForEachSide() throws IOException {
-        assertEquals(LOGS, resolveOutputMode(Map.of(), REQUEST));
-        assertEquals(LOGS, resolveOutputMode(Map.of(), RESPONSE));
+        assertEquals(LOGS, resolveOutputMode(Map.of(), TUNNEL_REQUEST));
+        assertEquals(LOGS, resolveOutputMode(Map.of(), TUNNEL_RESPONSE));
     }
 
     @Test
     public void distinguishesDashboardAndSilentMode() throws IOException {
-        assertEquals(DASHBOARD, resolveOutputMode(Map.of("outputMode", "dashboard"), REQUEST));
-        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent"), REQUEST));
-        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent"), RESPONSE));
+        assertEquals(DASHBOARD, resolveOutputMode(Map.of("outputMode", "dashboard"), TUNNEL_REQUEST));
+        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent"), TUNNEL_REQUEST));
+        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent"), TUNNEL_RESPONSE));
 
         IOException error = assertThrows(IOException.class,
-                () -> resolveOutputMode(Map.of("outputMode", "dashboard"), RESPONSE));
+                () -> resolveOutputMode(Map.of("outputMode", "dashboard"), TUNNEL_RESPONSE));
         assertTrue(error.getMessage().contains("response.json"));
     }
 
     @Test
     public void ignoresRemovedLegacyFlagForEachSide() throws IOException {
         var oldConfig = Map.of("logEnabled", false);
-        assertEquals(LOGS, resolveOutputMode(oldConfig, REQUEST));
-        assertEquals(LOGS, resolveOutputMode(oldConfig, RESPONSE));
-        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent", "logEnabled", true), RESPONSE));
+        assertEquals(LOGS, resolveOutputMode(oldConfig, TUNNEL_REQUEST));
+        assertEquals(LOGS, resolveOutputMode(oldConfig, TUNNEL_RESPONSE));
+        assertEquals(SILENT, resolveOutputMode(Map.of("outputMode", "silent", "logEnabled", true), TUNNEL_RESPONSE));
     }
 
     @Test
     public void invalidExplicitValuesFailInsteadOfFallingBack() {
-        assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", "typo"), REQUEST));
-        assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", false), REQUEST));
-        assertThrows(IOException.class, () -> resolveOutputMode(Collections.singletonMap("outputMode", null), REQUEST));
+        assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", "typo"), TUNNEL_REQUEST));
+        assertThrows(IOException.class, () -> resolveOutputMode(Map.of("outputMode", false), TUNNEL_REQUEST));
+        assertThrows(IOException.class, () -> resolveOutputMode(Collections.singletonMap("outputMode", null), TUNNEL_REQUEST));
     }
 
     @Test

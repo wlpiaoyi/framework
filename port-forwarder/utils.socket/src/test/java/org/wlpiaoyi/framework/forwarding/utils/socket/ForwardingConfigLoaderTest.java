@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.*;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.REQUEST;
-import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.RESPONSE;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_REQUEST;
+import static org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils.ConfigSide.TUNNEL_RESPONSE;
 
 public class ForwardingConfigLoaderTest {
     @Rule
@@ -35,7 +35,7 @@ public class ForwardingConfigLoaderTest {
                 {"18082":{"name":"shared","host":"localhost:8082"}}
                 """);
 
-        Map<?, ?> config = ForwardingConfigLoader.load(request, REQUEST);
+        Map<?, ?> config = ForwardingConfigLoader.load(request, TUNNEL_REQUEST);
         Map<?, ?> routes = (Map<?, ?>) config.get("dict");
         assertEquals(List.of("18080", "18081", "18082"), new ArrayList<>(routes.keySet()));
         assertEquals("localhost:8282", config.get("host"));
@@ -55,7 +55,7 @@ public class ForwardingConfigLoaderTest {
         write("two.json", """
                 {"018080":{"host":"localhost:8081"}}
                 """);
-        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, REQUEST));
+        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, TUNNEL_REQUEST));
         assertTrue(error.getMessage().contains("Duplicate forwarding listen port 18080"));
         assertTrue(error.getMessage().contains("one.json"));
         assertTrue(error.getMessage().contains("two.json"));
@@ -69,7 +69,7 @@ public class ForwardingConfigLoaderTest {
         write("project/ports.json", """
                 {"include":["../request.json"]}
                 """);
-        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, REQUEST));
+        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, TUNNEL_REQUEST));
         assertTrue(error.getMessage().contains("Circular forwarding include"));
         assertTrue(error.getMessage().contains("request.json"));
         assertTrue(error.getMessage().contains("ports.json"));
@@ -83,7 +83,7 @@ public class ForwardingConfigLoaderTest {
         write("valid.json", """
                 {"18080":{"host":"localhost:8080"}}
                 """);
-        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, REQUEST));
+        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, TUNNEL_REQUEST));
         assertTrue(error.getMessage().contains("missing.json"));
         assertTrue(error.getMessage().contains("request.json"));
     }
@@ -93,7 +93,7 @@ public class ForwardingConfigLoaderTest {
         Path request = write("request.json", """
                 {"dict":{"include":"ports.json"}}
                 """);
-        assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, REQUEST));
+        assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, TUNNEL_REQUEST));
 
         write("request.json", """
                 {"dict":{"include":["ports.json"]}}
@@ -101,7 +101,7 @@ public class ForwardingConfigLoaderTest {
         write("ports.json", """
                 {"65536":{"host":"localhost:8080"}}
                 """);
-        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, REQUEST));
+        IOException error = assertThrows(IOException.class, () -> ForwardingConfigLoader.load(request, TUNNEL_REQUEST));
         assertTrue(error.getMessage().contains("Invalid listen port '65536'"));
         assertTrue(error.getMessage().contains("ports.json"));
     }
@@ -111,13 +111,13 @@ public class ForwardingConfigLoaderTest {
         Path request = write("request.json", """
                 {"dict":{"18080":{"host":"localhost:8080"}}}
                 """);
-        Map<?, ?> routes = (Map<?, ?>) ForwardingConfigLoader.load(request, REQUEST).get("dict");
+        Map<?, ?> routes = (Map<?, ?>) ForwardingConfigLoader.load(request, TUNNEL_REQUEST).get("dict");
         assertEquals(List.of("18080"), new ArrayList<>(routes.keySet()));
 
         Path response = write("response.json", """
                 {"port":8282,"privateKey":"key.pri"}
                 """);
-        Map<?, ?> config = ForwardingConfigLoader.load(response, RESPONSE);
+        Map<?, ?> config = ForwardingConfigLoader.load(response, TUNNEL_RESPONSE);
         assertEquals(8282, ((Number) config.get("port")).intValue());
         assertFalse(config.containsKey("dict"));
     }

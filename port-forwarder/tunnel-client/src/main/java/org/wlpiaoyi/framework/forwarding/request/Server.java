@@ -33,7 +33,7 @@ public class Server implements AutoCloseable {
     public void run() throws IOException {
         // 在绑定任何本地端口前校验共用的 Hub 地址与 TLS 凭据。
         var hub = ForwardUtils.getHubEndpoint();
-        var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.REQUEST);
+        var tls = ForwardingTls.fromConfig(ForwardUtils.ConfigSide.TUNNEL_REQUEST);
         // 仅面板模式初始化端口统计并启动控制台监控面板
         if (ForwardUtils.isDashboardEnabled()) {
             ForwardingPortStats.initFromDict();
