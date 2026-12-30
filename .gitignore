@@ -41,7 +41,6 @@ lab/document/target/
 fw_config/selenium/chromedriver
 fw_config/selenium/chromedriver
 fw_config/selenium/cur_date.dat
-fw_config/tunnel/tls/
 /fw_config/tunnel/key.pri
 /fw_config/tunnel/key.pub
 /fw_config/tunnel/legacy-keys/
@@ -62,4 +61,4 @@ port-forwarder/tunnel-client/target
 port-forwarder/proxy-protocol/target/
 port-forwarder/proxy-server/target/
 port-forwarder/proxy-client/target/
-fw_config/lanproxy/tls/
+fw_config/lanproxy/tls-prod/
