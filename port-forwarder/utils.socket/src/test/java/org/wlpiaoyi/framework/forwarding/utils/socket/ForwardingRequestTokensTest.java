@@ -69,6 +69,21 @@ public class ForwardingRequestTokensTest {
     }
 
     @Test
+    public void replaceServerTokensTakesEffectImmediately() throws Exception {
+        Path file = write("req-tokens.json", """
+                [{"name":"alpha","enabled":true,"token":11}]
+                """);
+        ForwardingRequestTokens.loadServerFile(file);
+        ForwardingRequestTokens.replaceServerTokens(java.util.List.of(
+                new ForwardingRequestTokens.ServerToken("alpha", false, 11L),
+                new ForwardingRequestTokens.ServerToken("beta", true, 22L)
+        ));
+        assertEquals("disabled", ForwardingRequestTokens.authorize(11L).reason());
+        assertTrue(ForwardingRequestTokens.authorize(22L).accepted());
+        assertEquals("beta", ForwardingRequestTokens.enabledNames());
+    }
+
+    @Test
     public void loadsClientReqTokenAndRejectsInvalidValues() throws Exception {
         Path file = write("request.json", "{\"req-token\":1234567890}");
         ForwardingRequestTokens.loadClientToken(file);

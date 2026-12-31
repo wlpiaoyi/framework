@@ -65,3 +65,6 @@ fw_config/lanproxy/tls-prod/
 fw_config/lanproxy/bg/
 fw_config/lanproxy/metrics/*.json
 fw_config/lanproxy/metrics/*.tmp
+fw_config/tunnel/token-metrics/*.json
+fw_config/tunnel/token-metrics/*.tmp
+fw_config/tunnel/bg/

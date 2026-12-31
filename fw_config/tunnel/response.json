@@ -29,6 +29,9 @@
     "enabled": true,
     "port": 30011,
     "username": "admin",
-    "password": "admin"
-  }
+    "password": "admin",
+    "metricsDir": "fw_config/tunnel/token-metrics"
+  },
+  "background-img-dark": "fw_config/tunnel/bg/Dark.jpg",
+  "background-img-light": "fw_config/tunnel/bg/Light.jpeg"
 }

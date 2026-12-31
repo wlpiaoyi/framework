@@ -436,10 +436,17 @@ Set-Cookie: fw_admin=<会话值>; Path=/; HttpOnly; SameSite=Strict
 | GET | `/metrics.html` | 是 | 统计页 |
 | GET | `/css/app.css` | 否 | 样式 |
 | GET | `/js/api.js` | 否 | 接口封装 |
+| GET | `/js/i18n.js` | 否 | 中英文切换 |
+| GET | `/js/theme.js` | 否 | 浅色、深色和跟随系统 |
+| GET | `/js/ui.js` | 否 | 毛玻璃下拉和确认框 |
 | GET | `/js/login.js` | 否 | 登录页脚本 |
 | GET | `/js/app.js` | 是 | 列表页脚本 |
 | GET | `/js/token.js` | 是 | 详情页脚本 |
 | GET | `/js/metrics.js` | 是 | 统计页脚本 |
+| GET | `/i18n/zh-CN.json` | 否 | 中文文案 |
+| GET | `/i18n/en.json` | 否 | 英文文案 |
+| GET | `/background-img-dark` | 否 | 深色背景图。未配置或文件不存在时返回 404。响应可缓存；`If-None-Match` 命中时返回 304 |
+| GET | `/background-img-light` | 否 | 浅色背景图。未配置或文件不存在时返回 404。响应可缓存；`If-None-Match` 命中时返回 304 |
 
 未登录访问需要登录的页面时，重定向到 `/`。静态脚本本身可以下载，但其中不包含令牌名单或统计数据；真正的数据接口仍要登录。
 

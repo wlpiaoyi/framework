@@ -5,8 +5,8 @@
 ## 准备文件
 
 1. 在有 JDK 21 和 Maven 的构建机上，从仓库根目录执行 `mvn -pl port-forwarder/tunnel-server -am package`。把 `port-forwarder/tunnel-server/target/tunnel-server-1.0.2-JDK21.jar` 复制到部署目录并改名为 `tunnel-server.jar`。
-2. 把 [docker-compose.yml](cmd/docker/docker-compose.yml) 和 `fw_config` 放到同一部署目录。部署 `fw_config/tunnel/response.json`、`fw_config/tunnel/req-tokens.json` 及其引用的 `response.p12`、`response-trust.p12`。已有的 PKCS#12 文件可直接在 Linux 上使用；[TLS 凭据生成指南](hub-mtls-credentials.md)中的命令是 PowerShell 示例，可以在另一台机器生成文件后再部署。
-3. 把部署用的 `response.json` 中的 `bindAddress` 改为 `0.0.0.0`，让 Docker 映射的流量能到达容器内的服务；`port` 保持 `8282`，`wireProtocol` 保持 `tls-v2`，TLS 保持启用。
+2. 把 [docker-compose.yml](cmd/docker/docker-compose.yml) 和 `fw_config` 放到同一部署目录。部署 `fw_config/tunnel/response.json`、`fw_config/tunnel/req-tokens.json`、`fw_config/tunnel/token-metrics/` 及其引用的 `response.p12`、`response-trust.p12`。若 `response.json` 配置了 `background-img-dark` 或 `background-img-light`，把对应图片放到同一相对路径。已有的 PKCS#12 文件可直接在 Linux 上使用；[TLS 凭据生成指南](hub-mtls-credentials.md)中的命令是 PowerShell 示例，可以在另一台机器生成文件后再部署。
+3. 把部署用的 `response.json` 中的 `bindAddress` 改为 `0.0.0.0`，让 Docker 映射的流量能到达容器内的服务；隧道 `port` 保持 `30010`，管理端口保持 `30011`，`wireProtocol` 保持 `tls-v2`，TLS 保持启用。
 
 ### 部署目录示例
 
@@ -22,6 +22,8 @@
     └── tunnel/
         ├── response.json
         ├── req-tokens.json
+        ├── token-metrics/
+        ├── bg/
         └── tls/
             ├── response.p12
             └── response-trust.p12
@@ -99,7 +101,7 @@ ps -ef
 
 输入 `exit` 或按 `Ctrl+D` 离开容器。这只结束当前 shell，不会停止 `tunnel-server` 服务。
 
-容器根文件系统是只读的，`tunnel-server.jar` 和 `fw_config` 也是只读挂载。容器里能写的位置只有 `/tmp` 和 `/app/.logs`。改配置、证书或 JAR 要在宿主机部署目录修改，然后按下面的重启说明处理。容器未启动时，`exec` 会失败，先执行 `docker-compose up -d`。
+容器根文件系统是只读的，`tunnel-server.jar` 和证书目录也是只读挂载。`fw_config` 可写，供管理端改写 `req-tokens.json` 并落地 `token-metrics`。管理页地址是宿主机 `30011` 端口。改 `response.json`、证书或 JAR 后仍按下面的重启说明处理。容器未启动时，`exec` 会失败，先执行 `docker-compose up -d`。
 
 ## 重启
 

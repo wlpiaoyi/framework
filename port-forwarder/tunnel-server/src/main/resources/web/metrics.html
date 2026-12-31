@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Tunnel Admin</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
+  <script src="/js/ui.js"></script>
+</head>
+<body data-title-key="metricsTitle">
+  <div class="layout">
+    <header class="topbar">
+      <div>
+        <h1 data-i18n="metricsTitle">Traffic</h1>
+        <p class="muted" data-i18n="metricsHint">Reset clears uploaded and downloaded bytes. The current connection count stays the same.</p>
+      </div>
+      <div class="topbar-tools">
+        <nav class="nav">
+          <a href="/app.html" data-i18n="tokens">Tokens</a>
+          <a class="active" href="/metrics.html" data-i18n="metrics">Metrics</a>
+        </nav>
+        <label class="toolbar-lang" for="theme-select">
+          <span data-i18n="theme">Theme</span>
+          <select id="theme-select">
+            <option value="system" data-i18n="themeSystem">System</option>
+            <option value="light" data-i18n="themeLight">Light</option>
+            <option value="dark" data-i18n="themeDark">Dark</option>
+          </select>
+        </label>
+        <label class="toolbar-lang" for="lang-select">
+          <span data-i18n="language">Language</span>
+          <select id="lang-select">
+            <option value="zh-CN">中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <button class="secondary" id="logout" type="button" data-i18n="logout">Sign out</button>
+      </div>
+    </header>
+    <section class="panel">
+      <div class="toolbar">
+        <input id="keyword" data-i18n-placeholder="searchName" placeholder="Search by name">
+        <button type="button" id="search" data-i18n="search">Search</button>
+        <button type="button" id="refresh" data-i18n="refresh">Refresh</button>
+        <label><input id="auto-refresh" type="checkbox" checked> <span data-i18n="autoRefresh">Refresh every 5 seconds</span></label>
+      </div>
+      <p class="error" id="page-error"></p>
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="name">Name</th>
+            <th data-i18n="enabled">Enabled</th>
+            <th data-i18n="connections">Connections</th>
+            <th data-i18n="up">Up</th>
+            <th data-i18n="down">Down</th>
+            <th data-i18n="collectedAt">Collected at</th>
+            <th class="row-actions" data-i18n="actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="metric-rows"></tbody>
+      </table>
+      <div class="pager">
+        <button class="secondary" type="button" id="prev" data-i18n="prevPage">Previous</button>
+        <span id="page-info"></span>
+        <button class="secondary" type="button" id="next" data-i18n="nextPage">Next</button>
+      </div>
+    </section>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/metrics.js"></script>
+</body>
+</html>

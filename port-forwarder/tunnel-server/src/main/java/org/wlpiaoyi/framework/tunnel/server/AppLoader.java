@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /**
  * response 模块的入口类（JVM 启动主类）。
- * 从 {@code fw_config/tunnel/response.json} 读取监听和 TLS 配置，并从 {@code req-tokens.json} 加载客户端令牌后启动服务。
+ * 从 {@code fw_config/tunnel/response.json} 读取监听、TLS 和管理端配置，并从 {@code req-tokens.json} 加载客户端令牌后启动服务。
  */
 public class AppLoader {
 

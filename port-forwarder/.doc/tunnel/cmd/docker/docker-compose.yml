@@ -21,9 +21,11 @@ services:
     ports:
       # 格式为「宿主机端口:容器端口」。右侧须与 response.json 的 port 一致。
       # 容器中的 bindAddress 应设为 0.0.0.0；127.0.0.1 只监听容器内部回环地址。
-      # 默认发布到宿主机所有接口；仅供宿主机本地访问时可用 "127.0.0.1:8282:8282"。
-      # 若只改宿主机端口，例如 "18282:8282"，同步修改 request.json 的 host 端口。
-      - "30011:8090"
+      # 默认发布到宿主机所有接口；仅供宿主机本地访问时可用 "127.0.0.1:30010:30010"。
+      # 若只改宿主机端口，例如 "13010:30010"，同步修改 request.json 的 host 端口。
+      # 30010 对应 response.json 的隧道 port；30011 对应 web-management.port。
+      - "30010:30010"
+      - "30011:30011"
 
     environment:
       # 容器内命令也使用中国标准时间（UTC+08:00）。
@@ -44,11 +46,16 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # 只读挂载配置及证书目录。保持 tunnel/response.json 与其引用的证书路径一致。
-      # fw_config 必须事先存在；容器不会在宿主机上自动创建该目录。
+      # 管理端要写回 req-tokens.json，并落地 token-metrics。fw_config 必须事先存在。
       - type: bind
         source: ./fw_config
         target: /app/fw_config
+        bind:
+          create_host_path: false
+      # 证书目录保持只读。覆盖上面的可写挂载。
+      - type: bind
+        source: ./fw_config/tunnel/tls
+        target: /app/fw_config/tunnel/tls
         read_only: true
         bind:
           create_host_path: false

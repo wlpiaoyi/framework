@@ -70,7 +70,7 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 
 - 服务端名单：`fw_config/tunnel/req-tokens.json`，顶层是数组。每项包含 `name`、`enabled` 和 `token`。`token` 必须是 Java `long` 范围内的 JSON 整数。至少启用一条。
 - 客户端：`request.json` 顶层 `req-token`，规则与服务端 `token` 相同。同一进程的所有本地端口共用这一条令牌。
-- 修改名单或客户端令牌后重启对应进程。日志只记录客户端 `name` 和拒绝类别，不记录令牌数值。
+- 手工修改名单或客户端令牌后重启对应进程。通过管理端保存的令牌变更立即生效。日志只记录客户端 `name` 和拒绝类别，不记录令牌数值。
 
 字段约定、帧布局和验收见 [客户端令牌校验](client-token-auth.md)。管理端需求、实现方案和接口见 [Web 管理端文档](web/README.md)。
 
@@ -92,8 +92,10 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 - `username` / `password`：管理员登录名和密码。示例值 `admin` / `admin` 只用于本地演示。
 - `metricsDir`：可选。统计落地目录，省略时使用 `fw_config/tunnel/token-metrics`。
 - 管理端不单独配置绑定地址，与隧道共用 `bindAddress`。
+- 顶层可选 `background-img-dark`、`background-img-light`：管理端深色、浅色背景图。路径相对进程工作目录。对应文件存在时，登录页和管理台使用该图，卡片保持毛玻璃。文件不存在时回退默认底。背景图在启动时读入并按内容生成缓存版本；更换图片后重启 `tunnel-server`。
+- 顶层可选 `glass-clarity`：毛玻璃清晰度，`0–100`，省略时为 `42`。
 
-修改 `web-management` 后重启 `tunnel-server`。管理端尚未编码，当前进程会读取 `response.json`，但还不会监听 `30011`。字段含义、实现方案和接口见 [Web 管理端文档](web/README.md)。
+修改 `web-management` 后重启 `tunnel-server`。`enabled` 为 `true` 时进程监听 `web-management.port`。通过管理端改令牌会立即写回 `req-tokens.json` 并热更新校验表；手工改该文件仍需重启。字段含义、实现方案和接口见 [Web 管理端文档](web/README.md)。
 
 ## 按文件拆分 tunnel-client 转发端口
 

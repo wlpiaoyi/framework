@@ -11,14 +11,16 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * 读取并校验 tunnel-client / tunnel-server 的 long 令牌。
  * 服务端名单来自独立的 {@code req-tokens.json}；客户端只读取 {@code request.json} 的 {@code req-token}。
- * 加载结果留在进程内，运行中不热更新。
+ * 启动时加载名单。管理端变更后可通过 {@link #replaceServerTokens(List)} 整体替换内存表。
  */
 public final class ForwardingRequestTokens {
     public static final String SERVER_FILE = "fw_config/tunnel/req-tokens.json";
@@ -34,7 +36,7 @@ public final class ForwardingRequestTokens {
         loadServerFile(Path.of(SERVER_FILE));
     }
 
-    static void loadServerFile(Path path) throws IOException {
+    public static synchronized void loadServerFile(Path path) throws IOException {
         JsonElement root = readJson(path);
         if (!root.isJsonArray()) {
             throw new IOException("Expected a JSON array in " + path);
@@ -66,6 +68,64 @@ public final class ForwardingRequestTokens {
         if (enabledCount == 0) {
             throw new IOException("req-tokens.json must enable at least one token: " + path);
         }
+        replaceMaps(tokens);
+    }
+
+    /** 当前服务端名单快照，按加载或最近一次替换时的顺序返回。 */
+    public static synchronized List<ServerToken> serverTokens() {
+        List<ServerToken> snapshot = new ArrayList<>();
+        for (Map.Entry<Long, Entry> item : serverTokens.entrySet()) {
+            snapshot.add(new ServerToken(item.getValue().name(), item.getValue().enabled(), item.getKey()));
+        }
+        return List.copyOf(snapshot);
+    }
+
+    /**
+     * 校验一份候选名单，不改当前内存表。
+     *
+     * @throws IOException 名单为空、字段非法、名称或令牌重复，或没有任何启用项
+     */
+    public static synchronized void validateServerTokens(List<ServerToken> next) throws IOException {
+        parseServerTokens(next);
+    }
+
+    /**
+     * 用一份已经校验过的名单整体替换内存表。转发线程只会看到替换前或替换后的完整表。
+     *
+     * @throws IOException 名单为空、字段非法、名称或令牌重复，或没有任何启用项
+     */
+    public static synchronized void replaceServerTokens(List<ServerToken> next) throws IOException {
+        replaceMaps(parseServerTokens(next));
+    }
+
+    private static Map<Long, Entry> parseServerTokens(List<ServerToken> next) throws IOException {
+        if (next == null || next.isEmpty()) {
+            throw new IOException("req-tokens.json must contain at least one token");
+        }
+        Map<Long, Entry> tokens = new LinkedHashMap<>();
+        Map<String, Long> names = new LinkedHashMap<>();
+        int enabledCount = 0;
+        for (ServerToken item : next) {
+            if (item == null) throw new IOException("Each req-tokens entry must be an object");
+            String name = item.name() == null ? "" : item.name().trim();
+            if (name.isEmpty() || name.length() > 64) {
+                throw new IOException("Expected name to be 1-64 characters");
+            }
+            if (names.putIfAbsent(name, item.token()) != null) {
+                throw new IOException("Duplicate req-tokens name '" + name + "'");
+            }
+            if (tokens.putIfAbsent(item.token(), new Entry(name, item.enabled())) != null) {
+                throw new IOException("Duplicate req-tokens token");
+            }
+            if (item.enabled()) enabledCount++;
+        }
+        if (enabledCount == 0) {
+            throw new IOException("req-tokens.json must enable at least one token");
+        }
+        return tokens;
+    }
+
+    private static synchronized void replaceMaps(Map<Long, Entry> tokens) {
         serverTokens = Collections.unmodifiableMap(tokens);
     }
 
@@ -89,7 +149,7 @@ public final class ForwardingRequestTokens {
         return clientToken;
     }
 
-    public static int enabledCount() {
+    public static synchronized int enabledCount() {
         int count = 0;
         for (Entry entry : serverTokens.values()) {
             if (entry.enabled()) count++;
@@ -97,7 +157,7 @@ public final class ForwardingRequestTokens {
         return count;
     }
 
-    public static String enabledNames() {
+    public static synchronized String enabledNames() {
         StringBuilder names = new StringBuilder();
         for (Entry entry : serverTokens.values()) {
             if (!entry.enabled()) continue;
@@ -110,7 +170,7 @@ public final class ForwardingRequestTokens {
     /**
      * 校验一帧里的令牌。未登记或已停用时拒绝，不返回令牌数值。
      */
-    public static Decision authorize(long token) {
+    public static synchronized Decision authorize(long token) {
         Entry entry = serverTokens.get(token);
         if (entry == null) return Decision.unknown();
         if (!entry.enabled()) return Decision.disabled(entry.name());
@@ -155,6 +215,9 @@ public final class ForwardingRequestTokens {
     }
 
     public record Entry(String name, boolean enabled) {}
+
+    /** 管理端维护的一条服务端令牌。{@code token} 只在进程内和配置文件中使用。 */
+    public record ServerToken(String name, boolean enabled, long token) {}
 
     public record Decision(boolean accepted, String reason, String name) {
         static Decision accept(String name) {

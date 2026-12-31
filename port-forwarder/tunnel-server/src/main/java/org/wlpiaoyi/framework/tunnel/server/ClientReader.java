@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.ResponseMessage;
+import org.wlpiaoyi.framework.tunnel.server.web.TokenRuntime;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
@@ -29,6 +30,9 @@ public class ClientReader implements IReader {
     /** 隧道回程 writer；同一会话下的多个目标读任务可能共享它。 */
     private final IWriter serverWriter;
     private final ForwardingWireProtocol wireProtocol;
+    private final TokenRuntime runtime;
+    /** 隧道会话标识。本 reader 回调里的 clientId 是出站目标连接，不能拿来累计会话流量。 */
+    private final int tunnelClientId;
 
     /** 消息序号计数器 */
     private int messageId = 0;
@@ -37,8 +41,15 @@ public class ClientReader implements IReader {
     private final byte[] bufferCaches = new byte[ForwardUtils.MAX_CACHE_SIZE];
 
     public ClientReader(IWriter serverWriter, ForwardingWireProtocol wireProtocol) {
+        this(serverWriter, wireProtocol, TokenRuntime.DISABLED, -1);
+    }
+
+    public ClientReader(IWriter serverWriter, ForwardingWireProtocol wireProtocol,
+                        TokenRuntime runtime, int tunnelClientId) {
         this.serverWriter = serverWriter;
         this.wireProtocol = wireProtocol;
+        this.runtime = runtime == null ? TokenRuntime.DISABLED : runtime;
+        this.tunnelClientId = tunnelClientId;
     }
 
     /**
@@ -52,6 +63,7 @@ public class ClientReader implements IReader {
     @Override
     public int begin(int clientId, String host, int port) {
         log.info("[fw-res] target-socket-ready clientId={} targetPeer={}:{}", clientId, host, port);
+        this.runtime.setTarget(this.tunnelClientId, host + ":" + port);
         return 1;
     }
 
@@ -82,6 +94,7 @@ public class ClientReader implements IReader {
         // 在 Hub 上序列化，并经同一条隧道写回 request。
         message.toBytes(this.bufferCaches, 0);
         this.serverWriter.write(clientId, this.bufferCaches, message.getLen());
+        this.runtime.addDown(this.tunnelClientId, readLen);
 
         if (log.isDebugEnabled()) {
             log.debug("[fw-res] target->request clientId={} msgId={} protocol={} frameLen={} dataLen={} payloadLen={}",

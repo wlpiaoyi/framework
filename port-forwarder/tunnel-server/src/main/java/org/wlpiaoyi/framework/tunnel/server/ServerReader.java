@@ -6,6 +6,7 @@ import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.BufferCaches;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.RequestMessage;
+import org.wlpiaoyi.framework.tunnel.server.web.TokenRuntime;
 import org.wlpiaoyi.framework.utils.socket.IReader;
 import org.wlpiaoyi.framework.utils.socket.SocketQuietErrors;
 import org.wlpiaoyi.framework.utils.socket.IWriter;
@@ -32,6 +33,7 @@ public class ServerReader implements IReader {
 
     private final ForwardingTransport.Session session;
     private final ForwardingWireProtocol wireProtocol;
+    private final TokenRuntime runtime;
 
     /** 写回 request 的隧道通道，由监听器创建此 reader 时传入。 */
     private final IWriter tunnelWriter;
@@ -52,9 +54,15 @@ public class ServerReader implements IReader {
     private final BufferCaches bufferCaches = new BufferCaches();
 
     public ServerReader(ForwardingTransport.Session session, ForwardingWireProtocol wireProtocol, IWriter tunnelWriter) {
+        this(session, wireProtocol, tunnelWriter, TokenRuntime.DISABLED);
+    }
+
+    public ServerReader(ForwardingTransport.Session session, ForwardingWireProtocol wireProtocol,
+                        IWriter tunnelWriter, TokenRuntime runtime) {
         this.session = session;
         this.wireProtocol = wireProtocol;
         this.tunnelWriter = tunnelWriter;
+        this.runtime = runtime == null ? TokenRuntime.DISABLED : runtime;
     }
 
     /**
@@ -68,6 +76,7 @@ public class ServerReader implements IReader {
     @Override
     public int begin(int clientId, String host, int port) {
         log.info("[fw-res] peer-open clientId={} peer={}:{}", clientId, host, port);
+        this.runtime.begin(clientId, host + ":" + port);
         return 1;
     }
 
@@ -120,6 +129,7 @@ public class ServerReader implements IReader {
      */
     @Override
     public void end(int clientId) {
+        this.runtime.end(clientId);
         log.info("[fw-res] peer-close clientId={}", clientId);
     }
 
@@ -129,8 +139,9 @@ public class ServerReader implements IReader {
         IWriter targetWriter = targetWriters.get(key);
         if (targetWriter != null) return targetWriter;
         try {
-            targetWriter = session.connect(host, port, new ClientReader(tunnelWriter, wireProtocol));
+            targetWriter = session.connect(host, port, new ClientReader(tunnelWriter, wireProtocol, runtime, clientId));
             targetWriters.put(key, targetWriter);
+            this.runtime.setTarget(clientId, key);
             log.info("[fw-res] target-channel-open clientId={} target={}:{}", clientId, host, port);
             return targetWriter;
         } catch (IOException e) {
@@ -178,6 +189,7 @@ public class ServerReader implements IReader {
             } catch (IllegalArgumentException e) {
                 // 旧帧、截断帧或读不出合法令牌字段时，拒绝该客户端后续全部请求。
                 log.info("[fw-res] token-rejected clientId={} reason=missing", clientId);
+                this.runtime.reject(clientId, null, "missing");
                 return -1;
             }
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
@@ -197,6 +209,7 @@ public class ServerReader implements IReader {
                 var data = wireProtocol == ForwardingWireProtocol.TLS_V2
                         ? payload : SecurityUtils.getSecurity().decrypt(payload, 0, payload.length);
                 targetWriter.write(clientId, data, data.length);
+                this.runtime.addUp(clientId, this.acceptedName, data.length);
                 if (log.isDebugEnabled()) {
                     log.debug("[fw-res] request->target clientId={} msgId={} dataLen={}",
                             clientId, message.getId(), data.length);
@@ -217,15 +230,18 @@ public class ServerReader implements IReader {
         if (!decision.accepted()) {
             log.info("[fw-res] token-rejected clientId={} name={} reason={}",
                     clientId, decision.name() == null ? "-" : decision.name(), decision.reason());
+            this.runtime.reject(clientId, decision.name(), decision.reason());
             return false;
         }
         if (this.acceptedToken != null && this.acceptedToken != token) {
             log.info("[fw-res] token-rejected clientId={} name={} reason=changed", clientId, this.acceptedName);
+            this.runtime.reject(clientId, this.acceptedName, "changed");
             return false;
         }
         if (this.acceptedToken == null) {
             this.acceptedToken = token;
             this.acceptedName = decision.name();
+            this.runtime.accept(clientId, decision.name(), session::close);
             log.info("[fw-res] token-accepted clientId={} name={}", clientId, decision.name());
         }
         return true;

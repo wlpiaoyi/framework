@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Tunnel Admin</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
+  <script src="/js/ui.js"></script>
+</head>
+<body data-title-key="tokenDetail">
+  <div class="layout">
+    <header class="topbar">
+      <div>
+        <h1 data-i18n="tokenDetail">Token details</h1>
+        <p class="muted" data-i18n="tokenDetailHint">The full token is not shown again on this page.</p>
+      </div>
+      <div class="topbar-tools">
+        <nav class="nav">
+          <a href="/app.html" data-i18n="tokens">Tokens</a>
+          <a href="/metrics.html" data-i18n="metrics">Metrics</a>
+        </nav>
+        <label class="toolbar-lang" for="theme-select">
+          <span data-i18n="theme">Theme</span>
+          <select id="theme-select">
+            <option value="system" data-i18n="themeSystem">System</option>
+            <option value="light" data-i18n="themeLight">Light</option>
+            <option value="dark" data-i18n="themeDark">Dark</option>
+          </select>
+        </label>
+        <label class="toolbar-lang" for="lang-select">
+          <span data-i18n="language">Language</span>
+          <select id="lang-select">
+            <option value="zh-CN">中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <button class="secondary" id="logout" type="button" data-i18n="logout">Sign out</button>
+      </div>
+    </header>
+
+    <section class="panel">
+      <p class="error" id="page-error"></p>
+      <div id="issued" class="token-once" hidden></div>
+      <div id="detail" class="detail-board"></div>
+      <div class="toolbar detail-actions">
+        <input id="new-name" data-i18n-placeholder="newName" placeholder="New name" maxlength="64">
+        <button type="button" id="rename" data-i18n="rename">Rename</button>
+        <button type="button" id="toggle" data-i18n="disable">Disable</button>
+        <button type="button" id="reissue" data-i18n="reissue">Reissue</button>
+        <button class="danger" type="button" id="remove" data-i18n="delete">Delete</button>
+        <label><input id="auto-refresh" type="checkbox" checked> <span data-i18n="autoRefresh">Refresh every 5 seconds</span></label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 data-i18n="sessions">Current sessions</h2>
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="session">Session</th>
+            <th data-i18n="peer">Peer</th>
+            <th data-i18n="startedAt">Started</th>
+            <th data-i18n="duration">Duration</th>
+            <th data-i18n="target">Current target</th>
+            <th data-i18n="up">Up</th>
+            <th data-i18n="down">Down</th>
+          </tr>
+        </thead>
+        <tbody id="session-rows"></tbody>
+      </table>
+      <div class="pager">
+        <button class="secondary" type="button" id="prev" data-i18n="prevPage">Previous</button>
+        <span id="page-info"></span>
+        <button class="secondary" type="button" id="next" data-i18n="nextPage">Next</button>
+      </div>
+    </section>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/token.js"></script>
+</body>
+</html>

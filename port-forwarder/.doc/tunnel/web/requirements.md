@@ -1,6 +1,6 @@
 # tunnel-server Web 管理端需求
 
-状态：**需求，尚未编码**。本文约定 `tunnel-server` 的 Web 管理端要做成什么。页面布局、接口路径和存储格式见 [技术文档](technical.md) 和 [管理接口](admin-api.md)。
+状态：**已实现**。本文约定 `tunnel-server` 的 Web 管理端要做成什么。页面布局、接口路径和存储格式见 [技术文档](technical.md) 和 [管理接口](admin-api.md)。
 
 相关文档：
 
@@ -181,7 +181,9 @@ tunnel-client --mTLS--> tunnel-server 隧道端口 --> 目标 TCP
 
 | 编号 | 需求 |
 |---|---|
-| REQ-080 | 页面使用中文。 |
+| REQ-080 | 页面支持中文和英文。默认跟随浏览器语言，管理员可以切换；没有匹配时使用英文。 |
+| REQ-080a | 页面支持浅色、深色和跟随系统。卡片使用毛玻璃效果。 |
+| REQ-080b | `response.json` 可配置深色和浅色背景图。对应主题下文件存在时，登录页和管理台使用该图作背景。 |
 | REQ-081 | 未登录进入管理地址时显示登录页。登录成功后进入令牌列表。 |
 | REQ-082 | 令牌列表是管理端首页，能进入详情、新增、启停、重新发放和删除。 |
 | REQ-083 | 令牌详情同时展示维护信息、当前连接和该令牌流量。 |
@@ -214,7 +216,7 @@ tunnel-client --mTLS--> tunnel-server 隧道端口 --> 目标 TCP
 
 管理端不单独配置绑定地址，监听地址取 `response.json` 顶层的 `bindAddress`。当前示例里隧道端口是 `30010`，管理端口是 `30011`。
 
-`enabled` 为 `true` 时，上述四个字段都要有效。统计落地目录使用可选字段 `metricsDir`，省略时默认为 `fw_config/tunnel/token-metrics`。详见 [技术文档](technical.md)。
+`enabled` 为 `true` 时，上述四个字段都要有效。统计落地目录使用可选字段 `metricsDir`，省略时默认为 `fw_config/tunnel/token-metrics`。背景图写在 `response.json` 顶层的 `background-img-dark` 和 `background-img-light`。详见 [技术文档](technical.md)。
 
 | 编号 | 需求 |
 |---|---|
@@ -224,7 +226,7 @@ tunnel-client --mTLS--> tunnel-server 隧道端口 --> 目标 TCP
 | REQ-093 | Docker 部署管理端时，需要额外映射 `web-management.port`，并把统计落地目录挂成可写。`req-tokens.json` 所在配置也必须可写，因为管理端会改写该文件。 |
 | REQ-094 | 管理端改写 `req-tokens.json` 时，文件权限保持仅运行账号可读写。`response.json` 含有管理员密码，同样只允许运行账号读取。 |
 
-当前 Docker 示例把整个 `fw_config` 只读挂载。管理端上线后，这一挂载方式要改成允许写回 `req-tokens.json`，否则页面上的维护无法保存。隧道证书仍保持只读。
+Docker 部署把 `fw_config` 挂成可写，以便管理端写回 `req-tokens.json` 和统计目录；隧道证书目录仍单独只读挂载。
 
 ## 10. 安全
 
@@ -278,4 +280,4 @@ tunnel-client --mTLS--> tunnel-server 隧道端口 --> 目标 TCP
 - [技术文档](technical.md)
 - [管理接口](admin-api.md)
 
-编码前若 Docker 部署要启用管理端，还需要改配置说明以外的 Compose 端口映射和 `fw_config` 可写挂载。
+Docker 部署启用管理端时，需要映射 `web-management.port`，并把 `fw_config` 挂成可写。证书目录保持只读。

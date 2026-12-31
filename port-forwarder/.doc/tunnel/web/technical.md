@@ -1,6 +1,6 @@
 # tunnel-server Web 管理端技术文档
 
-状态：**方案，尚未编码**。本文给出实现 [需求文档](requirements.md) 的技术方案。接口字段以 [管理接口](admin-api.md) 为准。
+状态：**已实现**。本文给出实现 [需求文档](requirements.md) 的技术方案。接口字段以 [管理接口](admin-api.md) 为准。
 
 相关文档：
 
@@ -69,13 +69,19 @@ port-forwarder/tunnel-server/src/main/java/.../tunnel/server/
     TokenStore.java
     TokenSessionRegistry.java
     TokenMetrics.java
+    AdminAppearance.java
 port-forwarder/tunnel-server/src/main/resources/web/
   index.html
   app.html
   token.html
   metrics.html
   css/app.css
+  i18n/zh-CN.json
+  i18n/en.json
   js/api.js
+  js/i18n.js
+  js/theme.js
+  js/ui.js
   js/login.js
   js/app.js
   js/token.js
@@ -139,6 +145,23 @@ port-forwarder/tunnel-server/src/main/resources/web/
 管理端绑定地址不单独配置，使用顶层 `bindAddress`。仓库示例是 `0.0.0.0:30011`。
 
 缺少整个 `web-management`，或 `enabled` 为 `false`，都不启动管理端，也不要求 `metricsDir`。
+
+### 4.1.1 背景图和毛玻璃
+
+背景图写在 `response.json` 顶层，与 `web-management` 同级：
+
+```json
+"background-img-dark": "fw_config/tunnel/bg/Dark.jpg",
+"background-img-light": "fw_config/tunnel/bg/Light.jpeg",
+"glass-clarity": 42
+```
+
+- `background-img-dark`、`background-img-light` 可选。路径相对进程工作目录，且必须落在该目录内。对应主题下路径已配置并且图片文件存在时，登录页和管理台使用这张图作背景，卡片保持毛玻璃。深色模式用前者，浅色和跟随系统解析出的浅色用后者。支持 `jpg`、`jpeg`、`png`、`webp`、`gif`。某一主题的文件不存在时，该主题回退默认云母底。
+- `glass-clarity` 可选，取值 `0–100`，省略时为 `42`。数值越大毛玻璃越清晰、模糊越小。
+
+登录页也要显示背景，因此 `/background-img-dark` 和 `/background-img-light` 不校验会话，只输出启动时读入的对应图片。
+
+启动时把背景图读进内存，并按内容计算 ETag。页面用 `/background-img-light?v=<etag>` 这类带版本号的地址引用图片。响应带 `ETag`、`Last-Modified` 和 `Cache-Control: private, max-age=604800, immutable`。浏览器再次打开页面时复用缓存；请求带上相同 `If-None-Match` 时返回 304。更换背景图后重启 `tunnel-server`，ETag 变化，浏览器会重新下载。
 
 ### 4.2 `req-tokens.json`
 
@@ -299,7 +322,7 @@ port-forwarder/tunnel-server/src/main/resources/web/
 | `/token.html` | 是 | 单条令牌详情、当前会话和该令牌流量 |
 | `/metrics.html` | 是 | 按令牌查看统计并清零 |
 
-页面为中文。列表和统计默认每 5 秒刷新，可暂停。删除、重新发放、清零和退出前弹出确认。
+页面支持中文和英文，默认跟随浏览器语言，可在页面上切换。外观支持跟随系统、浅色和深色，选择保存在 Cookie 中。卡片使用毛玻璃。列表和统计默认每 5 秒刷新，可暂停。删除、重新发放、清零和退出前弹出确认。
 
 浏览器里的 JavaScript 不能安全表示全部 Java `long`。因此：
 
