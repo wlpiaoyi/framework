@@ -118,7 +118,7 @@ final class AdminHttpServer implements AutoCloseable {
             requireSession(exchange);
             switch (path) {
                 case "/logout" -> logout(exchange);
-                case "/client/list" -> writeOk(exchange, service.listClients());
+                case "/client/list" -> writeOk(exchange, service.listClients(body));
                 case "/client/detail" -> writeOk(exchange, service.clientDetail(body));
                 case "/client/create" -> writeOk(exchange, service.createClient(body));
                 case "/client/update" -> writeOk(exchange, service.updateClient(body));
@@ -129,12 +129,13 @@ final class AdminHttpServer implements AutoCloseable {
                 case "/client/reissue-token" -> writeOk(exchange, service.reissueToken(body));
                 case "/mapping/create" -> writeOk(exchange, service.createMapping(body));
                 case "/mapping/update" -> writeOk(exchange, service.updateMapping(body));
+                case "/mapping/set-enabled" -> writeOk(exchange, service.setMappingEnabled(body));
                 case "/mapping/delete" -> {
                     service.deleteMapping(body);
                     writeOk(exchange, null);
                 }
-                case "/metrics/get" -> writeOk(exchange, service.metrics(false));
-                case "/metrics/getandreset" -> writeOk(exchange, service.metrics(true));
+                case "/metrics/get" -> writeOk(exchange, service.metrics(body, false));
+                case "/metrics/getandreset" -> writeOk(exchange, service.metrics(body, true));
                 default -> write(exchange, 404, 40400, "not found", null, null);
             }
         } catch (AdminException e) {

@@ -17,6 +17,7 @@ public record ServerConfig(
         String bindAddress,
         int port,
         String dataFile,
+        String metricsFile,
         int maxConcurrentSessions,
         int timeOut,
         AdminConfig admin,
@@ -99,7 +100,7 @@ public record ServerConfig(
     /**
      * 读取并校验服务器 JSON。
      *
-     * @throws IOException 文件缺失、字段非法、{@code dataFile} 不是目录，或密钥库文件不存在
+     * @throws IOException 文件缺失、字段非法、{@code dataFile} 不是目录、{@code metricsFile} 路径非法，或密钥库文件不存在
      */
     public static ServerConfig load(Path path) throws IOException {
         if (!Files.isRegularFile(path)) {
@@ -109,6 +110,7 @@ public record ServerConfig(
         String bindAddress = requiredString(root, "bindAddress");
         int port = requiredPort(root.get("port"), "port");
         String dataFile = requiredString(root, "dataFile");
+        String metricsFile = requiredString(root, "metricsFile");
         int maxConcurrentSessions = optionalPositive(root.get("maxConcurrentSessions"), 128, "maxConcurrentSessions");
         int timeOut = optionalPositive(root.get("timeOut"), 60, "timeOut");
         AdminConfig admin = loadAdmin(requireObject(root, "admin"));
@@ -118,10 +120,26 @@ public record ServerConfig(
         if (!Files.isDirectory(dataDir)) {
             throw new IOException("dataFile must be an existing directory: " + dataFile);
         }
+        Path metricsPath = resolveInsideWorkingDirectory(metricsFile, "metricsFile");
+        boolean legacyFilePath = Files.isRegularFile(metricsPath)
+                || metricsPath.getFileName().toString().endsWith(".json");
+        if (legacyFilePath) {
+            // 兼容上一版把 metricsFile 配成单个汇总文件的部署，落地目录取该文件所在目录。
+            Path metricsParent = metricsPath.getParent();
+            if (metricsParent == null) {
+                throw new IOException("metricsFile must stay inside the process working directory: " + metricsFile);
+            }
+            Files.createDirectories(metricsParent);
+        } else {
+            Files.createDirectories(metricsPath);
+            if (!Files.isDirectory(metricsPath)) {
+                throw new IOException("metricsFile must be a directory: " + metricsFile);
+            }
+        }
         if (!Files.isRegularFile(Path.of(tls.keyStore()))) {
             throw new IOException("Missing TLS key store: " + tls.keyStore());
         }
-        return new ServerConfig(bindAddress, port, dataFile, maxConcurrentSessions, timeOut, admin, tls, appearance);
+        return new ServerConfig(bindAddress, port, dataFile, metricsFile, maxConcurrentSessions, timeOut, admin, tls, appearance);
     }
 
     private static AdminConfig loadAdmin(Map<?, ?> admin) throws IOException {

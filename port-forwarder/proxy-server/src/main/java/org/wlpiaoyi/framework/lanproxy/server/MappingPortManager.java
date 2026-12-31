@@ -21,7 +21,8 @@ import java.util.concurrent.Executors;
 /**
  * 按客户端 JSON 中的映射监听 {@code inetPort}，并为每条用户连接建立独立会话。
  * 同一映射端口可同时处理多条用户连接；每条会话有自己的 {@code sessionId} 和数据连接。
- * 管理接口增删改映射后立即热更新监听。某个客户端离线时仍保持它的端口监听，但立即关闭新的用户连接。
+ * 管理接口增删改映射后立即热更新监听。停用的映射保留端口占用，但不监听、不转发。
+ * 某个客户端离线时仍保持它的已启用端口监听，但立即关闭新的用户连接。
  * 一个客户端的控制连接断开时，只关闭该客户端当前全部用户会话。
  */
 final class MappingPortManager implements AutoCloseable {
@@ -67,6 +68,13 @@ final class MappingPortManager implements AutoCloseable {
         if (previous != null) {
             throw new IOException("inetPort already used: " + mapping.inetPort());
         }
+        if (!mapping.enabled()) {
+            // 停用只停监听，统计继续挂在这个端口上，重新启用后接着累计。
+            metrics.bind(mapping.inetPort(), mapping.clientId());
+            log.info("[lanproxy-server] mapping-disabled inetPort={} clientId={} reason=loaded-disabled",
+                    mapping.inetPort(), mapping.clientId());
+            return;
+        }
         try {
             bind(mapping);
         } catch (IOException e) {
@@ -95,23 +103,59 @@ final class MappingPortManager implements AutoCloseable {
             closePortSessions(oldInetPort, "mapping-updated");
         }
         if (portChanged) {
-            unbind(oldInetPort);
+            if (current.enabled()) unbind(oldInetPort);
+            metrics.unbind(oldInetPort);
             mappings.remove(oldInetPort);
             addMapping(mapping);
             return;
         }
         mappings.put(oldInetPort, mapping);
         metrics.bind(mapping.inetPort(), mapping.clientId());
-        log.info("[lanproxy-server] mapping-updated inetPort={} clientId={} lanHost={} lanPort={}",
-                mapping.inetPort(), mapping.clientId(), mapping.lanHost(), mapping.lanPort());
+        log.info("[lanproxy-server] mapping-updated inetPort={} clientId={} lanHost={} lanPort={} enabled={}",
+                mapping.inetPort(), mapping.clientId(), mapping.lanHost(), mapping.lanPort(), mapping.enabled());
     }
 
-    /** 删除映射：关闭该端口用户连接并停止监听。 */
+    /**
+     * 启用或停用一条已有映射。停用后关闭该端口用户连接并停止监听；启用后立即重新监听。
+     *
+     * @throws IOException 重新绑定失败
+     */
+    synchronized void setMappingEnabled(Mapping mapping) throws IOException {
+        Mapping current = mappings.get(mapping.inetPort());
+        if (current == null || !current.clientId().equals(mapping.clientId())) {
+            throw new IOException("mapping not found");
+        }
+        if (current.enabled() == mapping.enabled()) {
+            mappings.put(mapping.inetPort(), mapping);
+            return;
+        }
+        if (mapping.enabled()) {
+            mappings.put(mapping.inetPort(), mapping);
+            try {
+                bind(mapping);
+            } catch (IOException e) {
+                mappings.put(mapping.inetPort(), current);
+                throw e;
+            }
+            log.info("[lanproxy-server] mapping-enabled inetPort={} clientId={}",
+                    mapping.inetPort(), mapping.clientId());
+            return;
+        }
+        closePortSessions(mapping.inetPort(), "mapping-disabled");
+        // 停用只停监听、关连接，统计计数留着给管理台继续看。
+        unbind(mapping.inetPort());
+        mappings.put(mapping.inetPort(), mapping);
+        log.info("[lanproxy-server] mapping-disabled inetPort={} clientId={}",
+                mapping.inetPort(), mapping.clientId());
+    }
+
+    /** 删除映射：关闭该端口用户连接并停止监听，同时丢掉该端口统计。 */
     synchronized void removeMapping(int inetPort) {
         Mapping mapping = mappings.remove(inetPort);
         if (mapping == null) return;
         closePortSessions(inetPort, "mapping-deleted");
-        unbind(inetPort);
+        if (mapping.enabled()) unbind(inetPort);
+        metrics.unbind(inetPort);
     }
 
     /** 删除客户端时停止其全部映射端口。 */
@@ -180,9 +224,9 @@ final class MappingPortManager implements AutoCloseable {
                 mapping.inetPort(), mapping.clientId(), mapping.lanHost(), mapping.lanPort());
     }
 
+    /** 停止该端口监听。统计是否丢掉由调用方决定：停用保留，删除才清。 */
     private void unbind(int inetPort) {
         ServerSocket listener = listeners.remove(inetPort);
-        metrics.unbind(inetPort);
         if (listener != null) {
             try {
                 listener.close();
@@ -234,7 +278,7 @@ final class MappingPortManager implements AutoCloseable {
     private void handleUser(Socket user, int inetPort) {
         Mapping mapping = mappings.get(inetPort);
         String peer = String.valueOf(user.getRemoteSocketAddress());
-        if (mapping == null) {
+        if (mapping == null || !mapping.enabled()) {
             closeQuietly(user);
             return;
         }

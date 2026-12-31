@@ -80,6 +80,13 @@ services:
         target: /app/fw_config/lanproxy/clients
         bind:
           create_host_path: false
+      # 统计落地目录必须可写。保持与 server.json 的 metricsFile 所在目录一致。
+      # 挂目录而不是单个文件，进程才能先写临时文件再替换。
+      - type: bind
+        source: ./fw_config/lanproxy/metrics
+        target: /app/fw_config/lanproxy/metrics
+        bind:
+          create_host_path: false
       # 容器根文件系统只读，日志目录单独挂成可写。错误日志在宿主机 .logs/lanproxy-server-error.log。
       - type: bind
         source: ./.logs

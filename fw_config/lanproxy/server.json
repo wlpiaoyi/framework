@@ -16,6 +16,7 @@
   "background-img-light": "fw_config/lanproxy/bg/Light.jpeg",
   "glass-clarity": 42,
   "dataFile": "fw_config/lanproxy/clients",
+  "metricsFile": "fw_config/lanproxy/metrics",
   "maxConcurrentSessions": 128,
   "timeOut": 60
 }

@@ -71,7 +71,7 @@
 | `clientId` | string | 客户端标识。只允许字母、数字、连字符，长度 1–64。对应文件 `{clientId}.json` |
 | `name` | string | 显示名称，长度 1–64 |
 | `status` | number | `1` 在线，`0` 离线。以当前是否存在该客户端的控制连接为准 |
-| `mappings` | array | 该客户端的映射列表 |
+| `mappings` | array | 该客户端当前页的映射列表 |
 
 映射对象：
 
@@ -81,6 +81,7 @@
 | `inetPort` | number | 服务器对外端口，整数，`1–65535`，全局唯一 |
 | `lanHost` | string | 内网主机，允许主机名、IPv4、IPv6 |
 | `lanPort` | number | 内网端口，整数，`1–65535` |
+| `enabled` | boolean | `true` 启用并监听该对外端口；`false` 停用，端口不再转发。缺省按启用处理 |
 
 ### 1.5 接口一览
 
@@ -96,6 +97,7 @@
 | POST | `/client/reissue-token` | 是 | 重新发放 token |
 | POST | `/mapping/create` | 是 | 给指定客户端新增映射 |
 | POST | `/mapping/update` | 是 | 修改一条映射 |
+| POST | `/mapping/set-enabled` | 是 | 启用或停用一条映射 |
 | POST | `/mapping/delete` | 是 | 删除一条映射 |
 | POST | `/metrics/get` | 是 | 查询映射端口统计 |
 | POST | `/metrics/getandreset` | 是 | 查询统计并清零流量计数 |
@@ -177,9 +179,34 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 - 路径：`/client/list`
 - 登录：是
 
-请求参数：无。请求体使用 `{}`。
+请求参数：
 
-成功时 `data` 为数组。每一项：
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | number | 否 | 页码，从 1 开始。缺省为 `1` |
+| `pageSize` | number | 否 | 每页条数，`1–200`。缺省为 `15` |
+
+未传分页参数时按第 1 页、每页 15 条返回。`page` 超过末页时回到最后一页。列表按 `clientId` 排序。
+
+请求示例：
+
+```json
+{
+  "page": 1,
+  "pageSize": 15
+}
+```
+
+成功时 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `page` | number | 当前页码 |
+| `pageSize` | number | 每页条数 |
+| `total` | number | 客户端总数 |
+| `items` | array | 当前页客户端。每一项见下表 |
+
+`items` 每一项：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -194,18 +221,23 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 {
   "code": 20000,
   "message": "success",
-  "data": [
-    {
-      "clientId": "office-a",
-      "name": "办公室",
-      "status": 1,
-      "mappingCount": 2
-    }
-  ]
+  "data": {
+    "page": 1,
+    "pageSize": 15,
+    "total": 1,
+    "items": [
+      {
+        "clientId": "office-a",
+        "name": "办公室",
+        "status": 1,
+        "mappingCount": 2
+      }
+    ]
+  }
 }
 ```
 
-列表不返回 token、`tokenHash` 和映射明细。
+列表不返回 token、`tokenHash` 和映射明细。非法的 `page`、`pageSize` 返回 `40000`。
 
 ### 3.2 客户端详情
 
@@ -218,12 +250,18 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `clientId` | string | 是 | 要查看的客户端 |
+| `page` | number | 否 | 映射页码，从 1 开始。缺省为 `1` |
+| `pageSize` | number | 否 | 每页映射条数，`1–200`。缺省为 `15` |
+
+映射按 `inetPort` 排序后分页。`page` 超过末页时回到最后一页。
 
 请求示例：
 
 ```json
 {
-  "clientId": "office-a"
+  "clientId": "office-a",
+  "page": 1,
+  "pageSize": 15
 }
 ```
 
@@ -234,7 +272,10 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 | `clientId` | string | 客户端标识 |
 | `name` | string | 显示名称 |
 | `status` | number | `1` 在线，`0` 离线 |
-| `mappings` | array | 映射列表，元素见公共字段 |
+| `mappings` | array | 当前页映射，元素见公共字段 |
+| `page` | number | 当前页码 |
+| `pageSize` | number | 每页条数 |
+| `total` | number | 该客户端映射总数 |
 
 成功响应示例：
 
@@ -251,9 +292,13 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
         "name": "内网站点",
         "inetPort": 18080,
         "lanHost": "127.0.0.1",
-        "lanPort": 80
+        "lanPort": 80,
+        "enabled": true
       }
-    ]
+    ],
+    "page": 1,
+    "pageSize": 15,
+    "total": 1
   }
 }
 ```
@@ -410,9 +455,9 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 
 ## 4. 映射
 
-映射属于某一个客户端。增删改都只写该客户端的 JSON，并立即热更新监听。
+映射属于某一个客户端。增删改和启用停用都只写该客户端的 JSON，并立即热更新监听。
 
-同一 `inetPort` 不能出现在两个客户端，也不能在同一客户端重复。
+同一 `inetPort` 不能出现在两个客户端，也不能在同一客户端重复。停用中的映射仍占用原来的 `inetPort`。
 
 ### 4.1 新增映射
 
@@ -452,12 +497,13 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
     "name": "内网站点",
     "inetPort": 18080,
     "lanHost": "127.0.0.1",
-    "lanPort": 80
+    "lanPort": 80,
+    "enabled": true
   }
 }
 ```
 
-若该客户端当前在线，服务器开始或保持对 `inetPort` 的监听。
+新增映射默认启用。若该客户端当前在线，服务器开始或保持对 `inetPort` 的监听。
 
 失败：
 
@@ -504,11 +550,56 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 热更新效果：
 
 - 内网目标变化时，关闭仍指向旧目标的用户连接
-- 对外端口变化时，停止旧端口监听，启动新端口监听
+- 对外端口变化时，停止旧端口监听；仅当该映射当前为启用时，才启动新端口监听
+- 修改映射不会改变原来的 `enabled`
 
 失败：客户端或原映射不存在返回 `40400`；新端口冲突或字段非法返回 `40000`。
 
-### 4.3 删除映射
+### 4.3 启用或停用映射
+
+- 类型：`POST`
+- 路径：`/mapping/set-enabled`
+- 登录：是
+
+请求参数：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `clientId` | string | 是 | 映射所属客户端 |
+| `inetPort` | number | 是 | 要启用或停用的对外端口 |
+| `enabled` | boolean | 是 | `true` 启用，`false` 停用 |
+
+请求示例：
+
+```json
+{
+  "clientId": "office-a",
+  "inetPort": 18080,
+  "enabled": false
+}
+```
+
+成功时 `data` 返回更新后的映射对象，字段与新增映射成功响应相同。停用后立即关闭该端口上的用户连接并停止监听，该端口不能再访问，也不再提供穿透；`inetPort` 仍被这条映射占用。停用不清理该端口已累计的统计。重新启用后立即恢复监听。已经处于目标状态时直接返回当前映射。
+
+成功响应示例：
+
+```json
+{
+  "code": 20000,
+  "message": "success",
+  "data": {
+    "name": "内网站点",
+    "inetPort": 18080,
+    "lanHost": "127.0.0.1",
+    "lanPort": 80,
+    "enabled": false
+  }
+}
+```
+
+失败：客户端或映射不存在返回 `40400`；`enabled` 不是布尔值或端口非法返回 `40000`。重新启用时若端口绑定失败，返回 `40000`。
+
+### 4.4 删除映射
 
 - 类型：`POST`
 - 路径：`/mapping/delete`
@@ -536,7 +627,9 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 
 ## 5. 统计
 
-统计按映射端口在内存中累计，进程重启后清零。
+统计按映射端口累计。停用映射不清理该端口统计。删除映射才丢掉该端口计数。
+
+流量计数按端口落地到 `server.json` 的 `metricsFile` 目录，一个端口一份 `{port}.json`。启动时只从这些文件读回统计，不在启动时改写文件。落地文件中的计数是 JSON 数字；若旧文件把计数写成了数字字符串，启动时同样读回。之后每天本地 0 点落地一次，关闭服务时再落地一次。`/metrics/get` 返回的是内存中的累计值，启动成功后应包含上次落地的数字。当前连接数不落地，重启后从 0 开始。
 
 ### 5.1 查询统计
 
@@ -544,9 +637,25 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 - 路径：`/metrics/get`
 - 登录：是
 
-请求参数：无。请求体使用 `{}`。
+请求参数：
 
-成功时 `data` 为数组。每一项：
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `page` | number | 否 | 页码，从 1 开始。缺省为 `1` |
+| `pageSize` | number | 否 | 每页条数，`1–200`。缺省为 `15` |
+
+结果按 `port` 排序后分页。`page` 超过末页时回到最后一页。
+
+成功时 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `page` | number | 当前页码 |
+| `pageSize` | number | 每页条数 |
+| `total` | number | 统计端口总数 |
+| `items` | array | 当前页统计。每一项见下表 |
+
+`items` 每一项：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -565,18 +674,23 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 {
   "code": 20000,
   "message": "success",
-  "data": [
-    {
-      "port": 18080,
-      "clientId": "office-a",
-      "readBytes": 1024,
-      "wroteBytes": 2048,
-      "readMsgs": 10,
-      "wroteMsgs": 12,
-      "channels": 1,
-      "timestamp": 1767062400000
-    }
-  ]
+  "data": {
+    "page": 1,
+    "pageSize": 15,
+    "total": 1,
+    "items": [
+      {
+        "port": 18080,
+        "clientId": "office-a",
+        "readBytes": 1024,
+        "wroteBytes": 2048,
+        "readMsgs": 10,
+        "wroteMsgs": 12,
+        "channels": 1,
+        "timestamp": 1767062400000
+      }
+    ]
+  }
 }
 ```
 
@@ -588,9 +702,9 @@ Set-Cookie: token=<会话令牌>; Path=/; HttpOnly; SameSite=Strict
 - 路径：`/metrics/getandreset`
 - 登录：是
 
-请求参数：无。请求体使用 `{}`。
+请求参数与 `/metrics/get` 相同。返回字段也与 `/metrics/get` 相同，返回的是清零前的当前页。
 
-返回字段与 `/metrics/get` 相同。返回后将 `readBytes`、`wroteBytes`、`readMsgs`、`wroteMsgs` 清零。`channels` 保持当前连接数，不清零。
+返回后将全部端口的 `readBytes`、`wroteBytes`、`readMsgs`、`wroteMsgs` 置 0，不只清当前页。`channels` 保持当前连接数，不清零。清零后立即按端口写入 `metricsFile` 目录。
 
 ## 6. 前端调用约定
 

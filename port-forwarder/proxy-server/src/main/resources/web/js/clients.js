@@ -3,9 +3,13 @@
  * 新增或重发成功后，明文 token 只在对话框里展示一次，关闭后页面不再保存。
  */
 (function (global) {
+  const PAGE_SIZE = 15;
   const state = {
     clients: [],
-    currentClientId: null
+    currentClientId: null,
+    page: 1,
+    pageSize: PAGE_SIZE,
+    total: 0
   };
 
   function t(key) {
@@ -78,7 +82,7 @@
 
   function renderList() {
     const root = document.getElementById("client-table");
-    if (!state.clients.length) {
+    if (!state.total) {
       root.innerHTML = "<p class=\"muted\">" + escapeHtml(t("emptyClients")) + "</p>";
       return;
     }
@@ -95,17 +99,29 @@
         "<button type=\"button\" class=\"danger\" data-delete=\"" + escapeHtml(client.clientId) + "\">" + escapeHtml(t("delete")) + "</button>" +
         "</td></tr>";
     }).join("");
-    root.innerHTML = "<table><thead><tr>" +
+    root.innerHTML = "<div class=\"table-scroll\"><table><thead><tr>" +
       "<th>" + escapeHtml(t("name")) + "</th>" +
       "<th>" + escapeHtml(t("status")) + "</th>" +
       "<th>" + escapeHtml(t("mappingCount")) + "</th>" +
       "<th>" + escapeHtml(t("actions")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      LanproxyUi.pagerHtml(state.page, state.pageSize, state.total);
+    LanproxyUi.bindPager(root, state.page, function (page) {
+      state.page = page;
+      refresh().catch(function (error) { setError(error.message); });
+    });
   }
 
   async function refresh() {
     setError("");
-    state.clients = await LanproxyApi.request("/client/list", {});
+    const data = await LanproxyApi.request("/client/list", {
+      page: state.page,
+      pageSize: state.pageSize
+    });
+    state.clients = data.items || [];
+    state.page = data.page || 1;
+    state.pageSize = data.pageSize || PAGE_SIZE;
+    state.total = data.total || 0;
     renderList();
   }
 

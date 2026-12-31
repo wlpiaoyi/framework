@@ -21,6 +21,8 @@ final class AdminService {
     private static final Logger log = LoggerFactory.getLogger(AdminService.class);
     private static final int NAME_MAX = 64;
     private static final int HOST_MAX = 255;
+    static final int DEFAULT_PAGE_SIZE = 15;
+    private static final int MAX_PAGE_SIZE = 200;
 
     private final ClientStore clients;
     private final ControlRegistry registry;
@@ -36,8 +38,11 @@ final class AdminService {
         this.metrics = metrics;
     }
 
-    /** 扫描客户端目录，返回列表。不含 token、摘要和映射明细。 */
-    List<Map<String, Object>> listClients() {
+    /**
+     * 扫描客户端目录，按 {@code clientId} 排序后分页返回。不含 token、摘要和映射明细。
+     * 未传 {@code page}、{@code pageSize} 时分别为 1 和 15。
+     */
+    Map<String, Object> listClients(Map<?, ?> body) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ClientRecord record : loadAll()) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -47,17 +52,26 @@ final class AdminService {
             row.put("mappingCount", record.mappings().size());
             rows.add(row);
         }
-        return rows;
+        return pageResult(rows, body);
     }
 
-    /** 返回单个客户端详情。客户端不存在时抛 {@code 40400}。 */
+    /**
+     * 返回单个客户端详情。映射按对外端口排序后分页。
+     * 客户端不存在时抛 {@code 40400}。
+     */
     Map<String, Object> clientDetail(Map<?, ?> body) {
         ClientRecord record = requireClient(requiredClientId(body));
+        List<Mapping> mappings = new ArrayList<>(record.mappings());
+        mappings.sort((left, right) -> Integer.compare(left.inetPort(), right.inetPort()));
+        Map<String, Object> paged = pageResult(mappingViews(mappings), body);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("clientId", record.clientId());
         data.put("name", record.name());
         data.put("status", registry.isOnline(record.clientId()) ? 1 : 0);
-        data.put("mappings", mappingViews(record.mappings()));
+        data.put("mappings", paged.get("items"));
+        data.put("page", paged.get("page"));
+        data.put("pageSize", paged.get("pageSize"));
+        data.put("total", paged.get("total"));
         return data;
     }
 
@@ -178,15 +192,16 @@ final class AdminService {
         String clientId = requiredClientId(body);
         int oldInetPort = requiredPort(body.get("inetPort"), "inetPort");
         int newInetPort = requiredPort(body.get("newInetPort"), "newInetPort");
-        Mapping updated = new Mapping(
-                clientId,
-                requiredName(body.get("name"), "name"),
-                newInetPort,
-                requiredHost(body.get("lanHost")),
-                requiredPort(body.get("lanPort"), "lanPort"));
         synchronized (writeLock) {
             ClientRecord record = requireClient(clientId);
             Mapping current = findMapping(record, oldInetPort);
+            Mapping updated = new Mapping(
+                    clientId,
+                    requiredName(body.get("name"), "name"),
+                    newInetPort,
+                    requiredHost(body.get("lanHost")),
+                    requiredPort(body.get("lanPort"), "lanPort"),
+                    current.enabled());
             if (newInetPort != oldInetPort) {
                 assertPortFree(newInetPort, oldInetPort);
             }
@@ -218,6 +233,38 @@ final class AdminService {
         }
     }
 
+    /**
+     * 启用或停用一条映射。停用后立即停止该端口监听并关闭用户连接；启用后重新监听。
+     * 停用期间该 {@code inetPort} 仍被占用，避免被其它映射抢走。
+     */
+    Map<String, Object> setMappingEnabled(Map<?, ?> body) {
+        String clientId = requiredClientId(body);
+        int inetPort = requiredPort(body.get("inetPort"), "inetPort");
+        boolean enabled = requiredBoolean(body.get("enabled"), "enabled");
+        synchronized (writeLock) {
+            ClientRecord record = requireClient(clientId);
+            Mapping current = findMapping(record, inetPort);
+            if (current.enabled() == enabled) {
+                return mappingView(current);
+            }
+            Mapping updated = current.withEnabled(enabled);
+            List<Mapping> next = new ArrayList<>();
+            for (Mapping mapping : record.mappings()) {
+                next.add(mapping.inetPort() == inetPort ? updated : mapping);
+            }
+            persist(record, next);
+            try {
+                mappings.setMappingEnabled(updated);
+            } catch (IOException e) {
+                persist(record, record.mappings());
+                throw bindFailed(inetPort, e);
+            }
+            log.info("[lanproxy-server] mapping-{} clientId={} inetPort={}",
+                    enabled ? "enabled" : "disabled", clientId, inetPort);
+            return mappingView(updated);
+        }
+    }
+
     /** 删除映射，关闭该端口用户连接并停止监听。 */
     void deleteMapping(Map<?, ?> body) {
         String clientId = requiredClientId(body);
@@ -235,9 +282,53 @@ final class AdminService {
         }
     }
 
-    /** 读取映射端口统计。{@code reset=true} 时清零流量计数，保留当前连接数。 */
-    List<Map<String, Object>> metrics(boolean reset) {
-        return metrics.snapshot(reset);
+    /**
+     * 读取映射端口统计，按端口排序后分页。
+     * {@code reset=true} 时先清零全部流量计数，保留当前连接数，立刻落地，再返回当前页。
+     */
+    Map<String, Object> metrics(Map<?, ?> body, boolean reset) {
+        List<Map<String, Object>> rows = new ArrayList<>(metrics.snapshot(reset));
+        rows.sort((left, right) -> Integer.compare(
+                ((Number) left.get("port")).intValue(),
+                ((Number) right.get("port")).intValue()));
+        if (reset) {
+            metrics.persist("reset");
+        }
+        return pageResult(rows, body);
+    }
+
+    /**
+     * 按请求中的 {@code page}、{@code pageSize} 切片。页码从 1 开始；超出末页时回到最后一页。
+     */
+    private static Map<String, Object> pageResult(List<Map<String, Object>> rows, Map<?, ?> body) {
+        int pageSize = optionalPageValue(body == null ? null : body.get("pageSize"), DEFAULT_PAGE_SIZE, "pageSize");
+        if (pageSize > MAX_PAGE_SIZE) {
+            throw AdminException.badRequest("pageSize must be 1-" + MAX_PAGE_SIZE);
+        }
+        int page = optionalPageValue(body == null ? null : body.get("page"), 1, "page");
+        int total = rows.size();
+        int pages = Math.max(1, (total + pageSize - 1) / pageSize);
+        if (page > pages) page = pages;
+        int from = Math.min((page - 1) * pageSize, total);
+        int to = Math.min(from + pageSize, total);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("page", page);
+        data.put("pageSize", pageSize);
+        data.put("total", total);
+        data.put("items", List.copyOf(rows.subList(from, to)));
+        return data;
+    }
+
+    private static int optionalPageValue(Object value, int defaultValue, String key) {
+        if (value == null) return defaultValue;
+        if (value instanceof Number number) {
+            double raw = number.doubleValue();
+            if (raw == Math.rint(raw)) {
+                int parsed = (int) raw;
+                if (parsed >= 1) return parsed;
+            }
+        }
+        throw AdminException.badRequest(key + " must be a positive integer");
     }
 
     private void persist(ClientRecord record, List<Mapping> next) {
@@ -295,7 +386,8 @@ final class AdminService {
                 requiredName(body.get("name"), "name"),
                 requiredPort(body.get(portKey), portKey),
                 requiredHost(body.get("lanHost")),
-                requiredPort(body.get("lanPort"), "lanPort"));
+                requiredPort(body.get("lanPort"), "lanPort"),
+                true);
     }
 
     private static List<Map<String, Object>> mappingViews(List<Mapping> mappings) {
@@ -312,6 +404,7 @@ final class AdminService {
         row.put("inetPort", mapping.inetPort());
         row.put("lanHost", mapping.lanHost());
         row.put("lanPort", mapping.lanPort());
+        row.put("enabled", mapping.enabled());
         return row;
     }
 
@@ -343,6 +436,11 @@ final class AdminService {
             if (!host.isEmpty() && host.length() <= HOST_MAX) return host;
         }
         throw AdminException.badRequest("lanHost is required");
+    }
+
+    private static boolean requiredBoolean(Object value, String key) {
+        if (value instanceof Boolean flag) return flag;
+        throw AdminException.badRequest(key + " must be true or false");
     }
 
     private static int requiredPort(Object value, String key) {

@@ -19,7 +19,11 @@
       document.getElementById("client-detail").innerHTML = "";
       return;
     }
-    const detail = await LanproxyApi.request("/client/detail", { clientId: clientId });
+    const detail = await LanproxyApi.request("/client/detail", {
+      clientId: clientId,
+      page: LanproxyMappings.page(),
+      pageSize: LanproxyMappings.pageSize()
+    });
     document.getElementById("current-view-label").textContent = detail.clientId;
     LanproxyMappings.render(detail);
   }

@@ -4,11 +4,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * {@code proxy-server} 进程入口。
  * 从工作目录读取 {@code fw_config/lanproxy/server.json}，加载 TLS 凭据后监听客户端接入端口，
  * 扫描 {@code dataFile} 目录并按每个客户端一份 JSON 启动映射端口，再启动本机管理 HTTP。
+ * 启动时从 {@code metricsFile} 目录按端口读回统计；每天本地 0 点和进程关闭时再按端口写回。
  * 阶段 8 启用连接配额，并在启动失败时给出可读原因。
  */
 public final class ServerApp {
@@ -40,6 +44,8 @@ public final class ServerApp {
         ClientAcceptServer acceptServer = null;
         MappingPortManager mappingPorts = null;
         AdminHttpServer adminServer = null;
+        PortMetrics metrics = null;
+        boolean started = false;
         try {
             ServerConfig config = ServerConfig.load();
             ServerTls tls = ServerTls.load(config.tls());
@@ -47,16 +53,20 @@ public final class ServerApp {
                     config.tls().keyStore(), config.tls().handshakeTimeoutMillis());
             ClientStore clients = new ClientStore(Path.of(config.dataFile()).toAbsolutePath().normalize());
             ControlRegistry registry = new ControlRegistry();
-            PortMetrics metrics = new PortMetrics();
+            metrics = new PortMetrics(Path.of(config.metricsFile()));
+            // 启动只从各端口落地文件读回统计，不在启动过程中改写这些文件。
+            metrics.load();
             SessionQuota quota = new SessionQuota(config.maxConcurrentSessions());
             mappingPorts = new MappingPortManager(config, registry, metrics, quota);
             var loadedClients = clients.loadAll();
             mappingPorts.start(loadedClients);
+            metrics.retain(mappedPorts(loadedClients));
+            metrics.startDailyPersist();
             acceptServer = new ClientAcceptServer(config, tls, clients, registry, mappingPorts, quota);
             AdminService adminService = new AdminService(clients, registry, mappingPorts, metrics);
             adminServer = new AdminHttpServer(config.admin(), adminService, config.appearance());
-            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} clients={} admin={}:{} maxConcurrentSessions={} timeOut={}",
-                    config.bindAddress(), config.port(), config.dataFile(), loadedClients.size(),
+            log.info("[lanproxy-server] loaded bindAddress={} port={} dataFile={} metricsFile={} clients={} admin={}:{} maxConcurrentSessions={} timeOut={}",
+                    config.bindAddress(), config.port(), config.dataFile(), config.metricsFile(), loadedClients.size(),
                     config.admin().bindAddress(), config.admin().port(),
                     config.maxConcurrentSessions(), config.timeOut());
             logAppearance(config.appearance());
@@ -66,15 +76,18 @@ public final class ServerApp {
             }
             acceptServer.start();
             adminServer.start();
+            started = true;
             ClientAcceptServer runningAccept = acceptServer;
             MappingPortManager runningMappings = mappingPorts;
             AdminHttpServer runningAdmin = adminServer;
+            PortMetrics runningMetrics = metrics;
             Object lock = new Object();
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("[lanproxy-server] shutdown-start");
                 runningAdmin.close();
                 runningAccept.close();
                 runningMappings.close();
+                runningMetrics.close();
                 synchronized (lock) {
                     lock.notifyAll();
                 }
@@ -93,7 +106,25 @@ public final class ServerApp {
             if (mappingPorts != null) {
                 mappingPorts.close();
             }
+            if (metrics != null) {
+                if (started) {
+                    metrics.close();
+                } else {
+                    metrics.abort();
+                }
+            }
             System.exit(1);
         }
+    }
+
+    /** 当前配置里仍存在的映射端口，含停用端口。启动时用它丢掉已经删除的旧统计。 */
+    private static Set<Integer> mappedPorts(List<ClientRecord> clients) {
+        Set<Integer> ports = new HashSet<>();
+        for (ClientRecord client : clients) {
+            for (Mapping mapping : client.mappings()) {
+                ports.add(mapping.inetPort());
+            }
+        }
+        return ports;
     }
 }

@@ -63,3 +63,5 @@ port-forwarder/proxy-server/target/
 port-forwarder/proxy-client/target/
 fw_config/lanproxy/tls-prod/
 fw_config/lanproxy/bg/
+fw_config/lanproxy/metrics/*.json
+fw_config/lanproxy/metrics/*.tmp

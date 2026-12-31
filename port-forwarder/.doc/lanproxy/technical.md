@@ -143,6 +143,7 @@ proxy-server/src/main/resources/web/
   "background-img-light": "fw_config/lanproxy/bg/Light.jpeg",
   "glass-clarity": 42,
   "dataFile": "fw_config/lanproxy/clients",
+  "metricsFile": "fw_config/lanproxy/metrics",
   "maxConcurrentSessions": 128,
   "timeOut": 60
 }
@@ -154,6 +155,7 @@ proxy-server/src/main/resources/web/
 - `background-img-dark`、`background-img-light` 可选。路径相对进程工作目录，且必须落在该目录内。对应主题下路径已配置并且图片文件存在时，登录页和管理台使用这张图作背景，卡片保持毛玻璃。深色模式用前者，浅色和普通模式用后者。支持 `jpg`、`jpeg`、`png`、`webp`、`gif`。某一主题的文件不存在时，该主题回退默认云母底
 - `glass-clarity` 可选，取值 `0`–`100`，默认 `42`。数值越大毛玻璃越清晰、模糊越小；`0` 最朦胧，`100` 几乎不模糊
 - `dataFile` 是目录，不是单个文件。目录里每个 JSON 对应一个客户端
+- `metricsFile` 是统计落地目录，相对进程工作目录，且必须落在该目录内。目录不存在时启动会创建。每个映射端口在该目录下落地一份 `{port}.json`。Docker 部署要把该目录挂成可写。上一版若仍把 `metricsFile` 配成 `port-metrics.json`，启动时仍能读回该汇总文件，之后按端口分别落地
 - 映射数据不写进 `server.json`
 - 客户端的新增、修改、删除，以及映射维护，只通过 Web 管理界面完成，结果写入 `dataFile` 目录下对应的客户端 JSON
 
@@ -211,7 +213,8 @@ fw_config/lanproxy/clients/
       "name": "内网站点",
       "inetPort": 18080,
       "lanHost": "127.0.0.1",
-      "lanPort": 80
+      "lanPort": 80,
+      "enabled": true
     }
   ]
 }
@@ -226,6 +229,7 @@ fw_config/lanproxy/clients/
 - `inetPort` 全局唯一，范围 `1–65535`
 - `lanHost` 允许主机名、IPv4、IPv6
 - `lanPort` 范围 `1–65535`
+- `enabled` 可选，缺省为启用。停用后该对外端口立即停止监听，已有连接关闭，且不再提供穿透；端口仍被该映射占用
 - 名称非空
 
 写入某一客户端时，只改对应文件，先写临时文件再替换。删除客户端时删除对应 JSON。目录中出现无法解析、校验失败或 `clientId` 与文件名不一致的文件时，服务器拒绝启动或拒绝该次保存，并指出文件名。
@@ -473,13 +477,14 @@ proxy-server
   ClientRegistry            在线控制连接、clientId 与 token 校验
   ConfigStore               扫描 dataFile 目录，按客户端读写各自 JSON
   AdminHttpServer           登录、配置、统计、静态资源
-  PortMetrics               按映射端口累计流量和连接数
+  PortMetrics               按映射端口累计流量和连接数，并按端口落地到 metricsFile 目录
 ```
 
 `MappingPortManager` 在配置变更时：
 
-- 为新增端口启动监听
-- 为已删除端口停止监听，并关闭该端口上的用户连接
+- 为新增且已启用的端口启动监听
+- 为已删除端口停止监听，并关闭该端口上的用户连接，同时丢掉该端口统计
+- 停用映射时停止该端口监听，并关闭该端口上的用户连接；统计计数保留；再启用时重新监听并继续累计
 - 内网目标变化时，关闭仍指向旧目标的用户连接
 - 客户端被删除时，关闭其控制连接
 
@@ -514,6 +519,7 @@ proxy-client
 
 - 登录会话放在 `HttpOnly` Cookie 中，响应体不回传管理员会话令牌
 - 客户端按 `dataFile` 目录维护，提供列表、详情、新增、改名、删除、重发 token
+- 客户端列表、客户端详情中的映射、统计列表都分页。未传 `page`、`pageSize` 时分别为 1 和 15
 - 映射按客户端单独新增、修改、删除，不再整表覆盖
 - 新增客户端和重发 token 时，明文 token 只在当次响应返回一次
 - 未登录返回 `40100`，前端回到 `/`
@@ -535,6 +541,7 @@ proxy-client
 - 端口校验 `1–65535`
 - 内网目标拆成主机和端口两个输入框，避免原版靠第一个冒号拆 IPv6 失败
 - 统计页把字节格式化为 B / KB / MB
+- 客户端列表、映射列表和统计列表默认每页 15 条，用上一页 / 下一页切换
 
 不引入前端路由库。内容切换用显示隐藏或加载局部 HTML 片段。样式只用一份 `app.css`。默认跟随 Windows 10/11 的系统深浅色，页面上也可以改成浅色或深色。主题选择保存在 Cookie `lanproxy-theme` 中。
 
@@ -548,7 +555,33 @@ proxy-client
 - 读次数、写次数
 - 当前连接数
 
-进程重启后清零。管理台统计页读取 `/metrics/get`。
+停用映射不清理该端口统计。删除映射才丢掉对应计数。管理台统计页读取 `/metrics/get`，按端口分页展示。`/metrics/getandreset` 仍清零全部端口，再返回当前页。
+
+### 11.1 统计落地
+
+流量计数按端口落地到 `server.json` 的 `metricsFile` 目录，一个端口一份 `{port}.json`。启动和落地方向不要对调：
+
+1. **启动**：只从该目录下的 `{port}.json` 读回上次落地的流量计数，装进内存。目录为空或文件不存在时从 0 开始。启动过程不改写这些文件。若目录里还有上一版的 `port-metrics.json`，也只读回，不在启动时拆分或改写。
+2. **运行中**：新流量继续在读回的数字上累加。
+3. **每天本地 0 点**：把当前流量计数按端口写入 `{port}.json`。
+4. **关闭服务**：再按端口写入一次。
+5. **管理台清零**：`/metrics/getandreset` 清零后立即按端口写入，避免下次启动把清零前的数字读回来。
+
+停用映射保留该端口文件。删除映射后，下一次落地会去掉对应的 `{port}.json`。当前连接数不落地，重启后从 0 开始。单个端口落地文件示例，例如 `metrics/8080.json`：
+
+```json
+{
+  "port": 8080,
+  "clientId": "office-a",
+  "readBytes": 1024,
+  "wroteBytes": 2048,
+  "readMsgs": 10,
+  "wroteMsgs": 12,
+  "savedAt": 1767110400000
+}
+```
+
+落地文件里的计数写成 JSON 数字，不写成字符串。启动读取时数字和数字字符串都接受。启动后如果 `8080.json` 里已有计数，管理台应直接看到这些累计值，而不是从 0 重新计。
 
 日志：
 
@@ -580,6 +613,7 @@ proxy-server/
   proxy-server.jar
   fw_config/lanproxy/server.json
   fw_config/lanproxy/clients/
+  fw_config/lanproxy/metrics/
 proxy-client/
   proxy-client.jar
   fw_config/lanproxy/client.json
@@ -587,7 +621,7 @@ proxy-client/
 
 服务器证书与密码不打进仓库。首次部署按文档用 `keytool` 生成服务器 PKCS#12，并设置对应环境变量。客户端 token 在管理台创建客户端后发放。
 
-进程退出时关闭监听、会话和管理 HTTP。
+进程启动时先按端口读取 `metricsFile` 目录中的统计，再开始监听。进程退出时关闭监听、会话和管理 HTTP，并把当前流量计数按端口写回该目录。
 
 ## 13. 需求对照
 

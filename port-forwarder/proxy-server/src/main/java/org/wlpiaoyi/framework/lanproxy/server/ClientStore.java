@@ -114,6 +114,7 @@ final class ClientStore {
             item.put("inetPort", mapping.inetPort());
             item.put("lanHost", mapping.lanHost());
             item.put("lanPort", mapping.lanPort());
+            item.put("enabled", mapping.enabled());
             mappings.add(item);
         }
         json.put("mappings", mappings);
@@ -197,10 +198,11 @@ final class ClientStore {
             int inetPort = requiredPort(map.get("inetPort"), "inetPort", file);
             String lanHost = requiredString(map, "lanHost", file);
             int lanPort = requiredPort(map.get("lanPort"), "lanPort", file);
+            boolean enabled = optionalEnabled(map.get("enabled"), file);
             if (!portsInFile.add(inetPort)) {
                 throw new IOException("Duplicate inetPort " + inetPort + " in " + file.getFileName());
             }
-            mappings.add(new Mapping(clientId, name, inetPort, lanHost, lanPort));
+            mappings.add(new Mapping(clientId, name, inetPort, lanHost, lanPort, enabled));
         }
         return List.copyOf(mappings);
     }
@@ -214,6 +216,13 @@ final class ClientStore {
         Object value = map.get(key);
         if (value instanceof String text && !text.isBlank()) return text;
         throw new IOException("Expected non-blank " + key + " in " + file.getFileName());
+    }
+
+    /** 旧文件没有 {@code enabled} 时按启用处理，避免升级后已有映射突然停掉。 */
+    private static boolean optionalEnabled(Object value, Path file) throws IOException {
+        if (value == null) return true;
+        if (value instanceof Boolean flag) return flag;
+        throw new IOException("Expected boolean enabled in " + file.getFileName());
     }
 
     private static int requiredPort(Object value, String key, Path file) throws IOException {

@@ -154,6 +154,48 @@
     });
   }
 
+  /**
+   * 列表底部分页条。{@code page} 从 1 开始，{@code pageSize} 默认由调用方传入。
+   */
+  function pagerHtml(page, pageSize, total) {
+    const pages = Math.max(1, Math.ceil((Number(total) || 0) / (Number(pageSize) || 15)));
+    const current = Math.min(Math.max(1, Number(page) || 1), pages);
+    return "<div class=\"pager\">" +
+      "<button type=\"button\" class=\"secondary\" data-page-prev" + (current <= 1 ? " disabled" : "") + ">" +
+      escapeHtml(t("prevPage")) + "</button>" +
+      "<span class=\"muted\">" + escapeHtml(t("pageInfo")
+        .replace("{page}", String(current))
+        .replace("{pages}", String(pages))
+        .replace("{total}", String(total || 0))) + "</span>" +
+      "<button type=\"button\" class=\"secondary\" data-page-next" + (current >= pages ? " disabled" : "") + ">" +
+      escapeHtml(t("nextPage")) + "</button>" +
+      "</div>";
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function bindPager(root, page, onPage) {
+    if (!root) return;
+    const prev = root.querySelector("[data-page-prev]");
+    const next = root.querySelector("[data-page-next]");
+    if (prev) {
+      prev.addEventListener("click", function () {
+        if (page > 1) onPage(page - 1);
+      });
+    }
+    if (next) {
+      next.addEventListener("click", function () {
+        onPage(page + 1);
+      });
+    }
+  }
+
   function bind() {
     enhanceAll();
     document.addEventListener("click", function () { closeMenus(); });
@@ -166,6 +208,8 @@
   global.LanproxyUi = {
     bind: bind,
     enhanceAll: enhanceAll,
-    confirm: confirm
+    confirm: confirm,
+    pagerHtml: pagerHtml,
+    bindPager: bindPager
   };
 })(window);
