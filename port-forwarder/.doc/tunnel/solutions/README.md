@@ -6,3 +6,6 @@
 - [tunnel-server 回程流量保密修复方案](hub-return-traffic-confidentiality-solution.md)
 - [tunnel-server 加密强度与报文完整性修复方案](hub-frame-integrity-solution.md)
 - [tunnel-server 客户端令牌校验](../client-token-auth.md)
+- [tunnel-server Web 管理端需求](../web/requirements.md)
+- [tunnel-server Web 管理端技术文档](../web/technical.md)
+- [tunnel-server Web 管理接口](../web/admin-api.md)

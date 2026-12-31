@@ -24,5 +24,11 @@
     "trustStore": "fw_config/tunnel/tls/response-trust.p12",
     "trustStorePasswordEnv": "FW_RESPONSE_TRUSTSTORE_PASSWORD",
     "handshakeTimeoutMillis": 5000
+  },
+  "web-management": {
+    "enabled": true,
+    "port": 30011,
+    "username": "admin",
+    "password": "admin"
   }
 }

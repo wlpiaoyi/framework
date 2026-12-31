@@ -7,6 +7,9 @@
 - [配置说明](configuration.md)
 - [安全问题记录](security-issues.md)
 - [客户端身份验证（TLS 1.3 mTLS）](solutions/hub-client-authentication-solution.md)
+- [Web 管理端需求](web/requirements.md)
+- [Web 管理端技术文档](web/technical.md)
+- [Web 管理接口](web/admin-api.md)
 
 ## 1. 目标
 

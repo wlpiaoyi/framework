@@ -3,7 +3,7 @@
 两个进程各自从工作目录读取配置。可以从仓库根目录启动两个 JAR，也可以为它们使用不同的工作目录。
 
 - **tunnel-client** 读取 `fw_config/tunnel/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标，`req-token` 是本进程的 `long` 令牌。旧协议使用 `publicKey` 指定帧加密的公钥文件。
-- **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。客户端令牌名单单独放在 `fw_config/tunnel/req-tokens.json`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
+- **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。客户端令牌名单单独放在 `fw_config/tunnel/req-tokens.json`。Web 管理端配置写在同一文件的 `web-management` 中。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
 
 两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
@@ -72,7 +72,28 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 - 客户端：`request.json` 顶层 `req-token`，规则与服务端 `token` 相同。同一进程的所有本地端口共用这一条令牌。
 - 修改名单或客户端令牌后重启对应进程。日志只记录客户端 `name` 和拒绝类别，不记录令牌数值。
 
-字段约定、帧布局和验收见 [客户端令牌校验](client-token-auth.md)。
+字段约定、帧布局和验收见 [客户端令牌校验](client-token-auth.md)。管理端需求、实现方案和接口见 [Web 管理端文档](web/README.md)。
+
+## Web 管理端
+
+`tunnel-server` 的管理端配置写在 `response.json` 顶层的 `web-management` 对象中。仓库示例：
+
+```json
+"web-management": {
+  "enabled": true,
+  "port": 30011,
+  "username": "admin",
+  "password": "admin"
+}
+```
+
+- `enabled`：`true` 启动管理端，`false` 不启动。省略整个 `web-management` 时也不启动。
+- `port`：管理端口，取值 `1–65535`，不能与隧道 `port` 相同。示例隧道端口是 `30010`，管理端口是 `30011`。
+- `username` / `password`：管理员登录名和密码。示例值 `admin` / `admin` 只用于本地演示。
+- `metricsDir`：可选。统计落地目录，省略时使用 `fw_config/tunnel/token-metrics`。
+- 管理端不单独配置绑定地址，与隧道共用 `bindAddress`。
+
+修改 `web-management` 后重启 `tunnel-server`。管理端尚未编码，当前进程会读取 `response.json`，但还不会监听 `30011`。字段含义、实现方案和接口见 [Web 管理端文档](web/README.md)。
 
 ## 按文件拆分 tunnel-client 转发端口
 
