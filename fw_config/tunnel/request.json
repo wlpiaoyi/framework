@@ -9,6 +9,7 @@
     "outputMode = silent：不输出正常日志，也不显示面板；错误日志仍输出。"
   ],
   "timeOut": 3600,
+  "req-token": 1234567890,
   "wireProtocol": "tls-v2",
   "wireProtocolDesc": [
     "wireProtocol = tls-v2（推荐）：必须启用 TLS 1.3 双向认证，整个转发帧由 TLS 保护，不使用旧 RSA 密钥。",

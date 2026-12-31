@@ -12,7 +12,25 @@ import static org.junit.Assert.*;
 public class FrameDecodingTest {
     private static final String HOST = "localhost";
     private static final int PORT = 8080;
+    private static final long TOKEN = 1234567890L;
     private static final byte[] PAYLOAD = {12, 34, 56, 78};
+
+    @Test
+    public void requestTokenRoundTripsFullLongRange() {
+        for (long token : new long[]{0L, TOKEN, -1L, Long.MIN_VALUE, Long.MAX_VALUE}) {
+            var message = new RequestMessage(1);
+            message.setToken(token);
+            message.setHost(HOST);
+            message.setPort(PORT);
+            byte[] wire = new byte[ForwardUtils.MAX_CACHE_SIZE];
+            int length = message.toBytes(wire, 0);
+            var decoded = new RequestMessage(0);
+            assertEquals(length, decoded.formatBytes(wire, 0, length));
+            assertEquals(token, decoded.getToken());
+            assertEquals(HOST, decoded.getHost());
+            assertEquals(PORT, decoded.getPort());
+        }
+    }
 
     @Test
     public void requestAndResponseDecodeAtEverySplitPoint() {
@@ -98,7 +116,8 @@ public class FrameDecodingTest {
         byte[] wire = request(PAYLOAD);
         int bodyStart = Message.headerLength();
         assertTruncatedRequest(wire, bodyStart + 1);
-        assertTruncatedRequest(wire, bodyStart + Short.BYTES + HOST.length());
+        assertTruncatedRequest(wire, bodyStart + Long.BYTES);
+        assertTruncatedRequest(wire, bodyStart + Long.BYTES + Short.BYTES + HOST.length());
         assertTruncatedRequest(wire, wire.length - 1);
 
         byte[] reply = response(PAYLOAD);
@@ -115,6 +134,7 @@ public class FrameDecodingTest {
         System.arraycopy(wire, 0, input, 3, wire.length);
         RequestMessage decoded = new RequestMessage(0);
         assertEquals(wire.length, decoded.formatBytes(input, 3));
+        assertEquals(TOKEN, decoded.getToken());
         assertEquals(HOST, decoded.getHost());
         assertNull(decoded.getData());
     }
@@ -139,6 +159,7 @@ public class FrameDecodingTest {
     private static void assertRequest(BufferCaches frame, byte[] payload) {
         var message = new RequestMessage(0);
         assertEquals(frame.getFrameLength(), message.formatBytes(frame.getBuffers(), 0, frame.getFrameLength()));
+        assertEquals(TOKEN, message.getToken());
         assertEquals(HOST, message.getHost());
         assertEquals(PORT, message.getPort());
         assertEquals(1, message.getId());
@@ -156,6 +177,7 @@ public class FrameDecodingTest {
 
     private static byte[] request(byte[] payload) {
         var message = new RequestMessage(1);
+        message.setToken(TOKEN);
         message.setHost(HOST);
         message.setPort(PORT);
         message.setData(payload);

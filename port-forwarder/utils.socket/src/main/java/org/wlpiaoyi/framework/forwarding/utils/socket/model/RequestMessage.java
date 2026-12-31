@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
  * <pre>
  * | 字段    | 长度 | 说明                  |
  * |---------|------|-----------------------|
+ * | token   | 8 B  | 客户端令牌（long，大端序） |
  * | hostLen | 2 B  | 目标主机的 UTF-8 字节数 |
  * | host    | N B  | 目标主机（UTF-8）     |
  * | port    | 4 B  | 目标端口（大端序）    |
@@ -27,6 +28,11 @@ public class RequestMessage extends Message implements java.io.Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
+
+    /** 客户端令牌，固定按 8 字节大端写入请求帧。 */
+    @Getter
+    @Setter
+    private long token;
 
     /** 目标主机名或 IP */
     @Getter
@@ -73,11 +79,29 @@ public class RequestMessage extends Message implements java.io.Serializable {
         return 4;
     }
 
+    /** 按大端写入完整 8 字节，允许负数 long。 */
+    private void writeToken(byte[] bytes, int offset) {
+        long value = this.token;
+        for (int i = Long.BYTES - 1; i >= 0; i--) {
+            bytes[offset + i] = (byte) value;
+            value >>= 8;
+        }
+    }
+
+    /** 按大端读回完整 8 字节，保留符号位。 */
+    private static long readToken(byte[] bytes, int offset) {
+        long value = 0;
+        for (int i = 0; i < Long.BYTES; i++) {
+            value = (value << 8) | (bytes[offset + i] & 0xFFL);
+        }
+        return value;
+    }
+
     /**
      * 将当前消息对象序列化为字节数组。
      * <p>
-     * 完整格式：{@code [Message头(10B)] + [hostLen(2B) + host] + [port(4B)] + [dataLen(2B) + data]}
-     * 无数据的应用首帧省略最后的 {@code dataLen} 和 {@code data}，但保留目标地址用于建连。
+     * 完整格式：{@code [Message头(10B)] + [token(8B)] + [hostLen(2B) + host] + [port(4B)] + [dataLen(2B) + data]}
+     * 无数据的应用首帧省略最后的 {@code dataLen} 和 {@code data}，但保留令牌和目标地址用于建连。
      * 这与 TLS 握手无关。
      * </p>
      *
@@ -101,10 +125,14 @@ public class RequestMessage extends Message implements java.io.Serializable {
         }
 
         // 计算消息体长度（不含 Message 固定头）
-        int totalLen = 2 + hostLen  // host 长度 + host 数据
-                + 4;       // port
+        int totalLen = Long.BYTES  // token
+                + 2 + hostLen      // host 长度 + host 数据
+                + 4;               // port
         if (bodyLen > 0) totalLen += (2 + bodyLen);
         offset += super.toBytes(bytes, offset, totalLen);
+
+        writeToken(bytes, offset);
+        offset += Long.BYTES;
 
         // 写入 host 长度和内容
         ValueUtils.longToBytes(hostLen, bytes, offset, 2);
@@ -129,6 +157,9 @@ public class RequestMessage extends Message implements java.io.Serializable {
         int headerLength = super.formatBytes(bytes, off, frameLength);
         int end = off + frameLength;
         off += headerLength;
+        requireField(off, Long.BYTES, end, "token");
+        this.token = readToken(bytes, off);
+        off += Long.BYTES;
         requireField(off, Short.BYTES, end, "host length");
         int hostLen = readUnsignedShort(bytes, off);
         off += Short.BYTES;

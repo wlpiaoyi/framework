@@ -2,6 +2,7 @@ package org.wlpiaoyi.framework.tunnel.client;
 
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingRequestTokens;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingPortStats;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTls;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
@@ -101,6 +102,7 @@ public class ServerReader implements IReader {
         RequestMessage message = new RequestMessage(this.messageId);
         {
             String[] addrs = ForwardUtils.getRequestServerAddress(this.serverPort).split(":");
+            message.setToken(ForwardingRequestTokens.clientToken());
             message.setHost(addrs[0]);
             message.setPort(Integer.parseInt(addrs[1]));
         }

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "wlpiaoyi",
+    "enabled": true,
+    "token": 1234567890
+  },
+  {
+    "name": "wlpiaoyi2",
+    "enabled": true,
+    "token": 1234567891
+  },
+  {
+    "name": "wlpiaoyi3",
+    "enabled": false,
+    "token": 1234567892
+  }
+]

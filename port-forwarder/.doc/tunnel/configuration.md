@@ -2,8 +2,8 @@
 
 两个进程各自从工作目录读取配置。可以从仓库根目录启动两个 JAR，也可以为它们使用不同的工作目录。
 
-- **tunnel-client** 读取 `fw_config/tunnel/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标。旧协议使用 `publicKey` 指定帧加密的公钥文件。
-- **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
+- **tunnel-client** 读取 `fw_config/tunnel/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标，`req-token` 是本进程的 `long` 令牌。旧协议使用 `publicKey` 指定帧加密的公钥文件。
+- **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。客户端令牌名单单独放在 `fw_config/tunnel/req-tokens.json`。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
 
 两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
 
@@ -42,7 +42,7 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 "tls": { "enabled": false }
 ```
 
-关闭后仍使用原有转发帧和 `publicKey` / `privateKey`，但 tunnel-server 不再验证客户端身份，且仍按 `bindAddress` 监听。仅建议在受控网络中使用此模式。
+关闭后仍使用原有转发帧和 `publicKey` / `privateKey`，但 tunnel-server 不再做 mTLS 客户端证书校验，且仍按 `bindAddress` 监听。请求帧里的 `req-token` 仍须通过 `req-tokens.json` 校验。仅建议在受控网络中使用此模式。
 
 启用时 `tls` 对象的其他字段：
 
@@ -63,6 +63,16 @@ DEBUG 同时写入控制台和对应的 `*-info.log`，记录 socket 两端地�
 切换时，在两个配置文件的顶层都添加 `"wireProtocol": "tls-v2"`，保留各自现有的 `tls` 对象及其凭据字段，并确认 `tls.enabled` 为 `true`（也可以省略 `enabled`，默认开启）。协调重启两端；只有协商出 `port-forwarder/2` 才会开始传输应用帧。版本不匹配会断开，`tls-v2` 加 `tls.enabled: false` 会阻止启动，均不会降级。详见 [tunnel-server 回程流量保密修复方案](solutions/hub-return-traffic-confidentiality-solution.md)。
 
 如果部署曾使用仓库自带的 RSA 密钥，切换后停用旧部署并移除旧密钥文件。无法立即迁移的 `legacy-v1` 部署须同步更换 tunnel-server 私钥和所有 tunnel-client 的配对公钥。仅删除 Git 当前版本的文件不会让历史密钥失效。
+
+## 客户端令牌
+
+`tunnel-client` 发出的每一条请求帧都必须带 8 字节 `long` 令牌。`tunnel-server` 在连接目标前校验该令牌。令牌缺失、未登记或已停用时，拒绝该客户端的全部请求。
+
+- 服务端名单：`fw_config/tunnel/req-tokens.json`，顶层是数组。每项包含 `name`、`enabled` 和 `token`。`token` 必须是 Java `long` 范围内的 JSON 整数。至少启用一条。
+- 客户端：`request.json` 顶层 `req-token`，规则与服务端 `token` 相同。同一进程的所有本地端口共用这一条令牌。
+- 修改名单或客户端令牌后重启对应进程。日志只记录客户端 `name` 和拒绝类别，不记录令牌数值。
+
+字段约定、帧布局和验收见 [客户端令牌校验](client-token-auth.md)。
 
 ## 按文件拆分 tunnel-client 转发端口
 

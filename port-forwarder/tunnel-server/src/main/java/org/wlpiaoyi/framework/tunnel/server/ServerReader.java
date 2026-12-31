@@ -1,6 +1,7 @@
 package org.wlpiaoyi.framework.tunnel.server;
 
 import lombok.extern.slf4j.Slf4j;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingRequestTokens;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.forwarding.utils.socket.model.BufferCaches;
@@ -40,6 +41,12 @@ public class ServerReader implements IReader {
 
     /** 消息序号计数器 */
     private int messageId = 0;
+
+    /** 本会话第一帧通过后记住的令牌；后续帧必须保持一致。 */
+    private Long acceptedToken;
+
+    /** 本会话已匹配到的客户端名称，只用于日志。 */
+    private String acceptedName;
 
     /** 粘包/拆包缓冲区 */
     private final BufferCaches bufferCaches = new BufferCaches();
@@ -166,8 +173,15 @@ public class ServerReader implements IReader {
             // 解析器只能读取当前帧的有效范围，不读取缓冲区中残留的上一帧数据。
             int frameLength = this.bufferCaches.getFrameLength();
             RequestMessage message = new RequestMessage(this.messageId);
-            message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
+            try {
+                message.formatBytes(this.bufferCaches.getBuffers(), 0, frameLength);
+            } catch (IllegalArgumentException e) {
+                // 旧帧、截断帧或读不出合法令牌字段时，拒绝该客户端后续全部请求。
+                log.info("[fw-res] token-rejected clientId={} reason=missing", clientId);
+                return -1;
+            }
             if (message.checkKey()) throw new RuntimeException("message check error！clientId:" + clientId);
+            if (!acceptToken(clientId, message.getToken())) return -1;
 
             byte[] payload = message.getData();
             if (log.isDebugEnabled()) {
@@ -193,5 +207,27 @@ public class ServerReader implements IReader {
             // 只在收齐一帧后重置；半帧保留到下一次 TCP/TLS 读取。
             if (cOff != -1) this.bufferCaches.reset();
         }
+    }
+
+    /**
+     * 每帧都校验令牌。缺失、未登记、停用或中途换令牌时返回 false，调用方结束会话。
+     */
+    private boolean acceptToken(int clientId, long token) {
+        var decision = ForwardingRequestTokens.authorize(token);
+        if (!decision.accepted()) {
+            log.info("[fw-res] token-rejected clientId={} name={} reason={}",
+                    clientId, decision.name() == null ? "-" : decision.name(), decision.reason());
+            return false;
+        }
+        if (this.acceptedToken != null && this.acceptedToken != token) {
+            log.info("[fw-res] token-rejected clientId={} name={} reason=changed", clientId, this.acceptedName);
+            return false;
+        }
+        if (this.acceptedToken == null) {
+            this.acceptedToken = token;
+            this.acceptedName = decision.name();
+            log.info("[fw-res] token-accepted clientId={} name={}", clientId, decision.name());
+        }
+        return true;
     }
 }

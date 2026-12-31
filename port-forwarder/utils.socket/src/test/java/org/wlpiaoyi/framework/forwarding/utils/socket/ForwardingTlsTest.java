@@ -96,6 +96,7 @@ public class ForwardingTlsTest {
             assertTrue(negotiated.getCipherSuite(), TLS_13_AEAD_SUITES.contains(negotiated.getCipherSuite()));
 
             var request = new RequestMessage(41);
+            request.setToken(1234567890L);
             request.setHost(LOOPBACK);
             request.setPort(8080);
             request.setData(upload);
@@ -117,6 +118,7 @@ public class ForwardingTlsTest {
             assertNotNull(delivered);
             assertEquals(requestLength, delivered.getLen());
             assertEquals(request.getId(), delivered.getId());
+            assertEquals(request.getToken(), delivered.getToken());
             assertEquals(request.getHost(), delivered.getHost());
             assertEquals(request.getPort(), delivered.getPort());
             assertArrayEquals(upload, delivered.getData());

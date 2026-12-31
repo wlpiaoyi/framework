@@ -3,6 +3,7 @@ package org.wlpiaoyi.framework.tunnel.server;
 import lombok.extern.slf4j.Slf4j;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTls;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardUtils;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingRequestTokens;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingWireProtocol;
 import org.wlpiaoyi.framework.utils.MapUtils;
@@ -36,8 +37,10 @@ public class Server implements AutoCloseable {
         var wireProtocol = tls.map(ForwardingTls::wireProtocol).orElse(ForwardingWireProtocol.LEGACY_V1);
         int timeOut = MapUtils.getInteger(ForwardUtils.getCONFIG_MAP(), "timeOut", 60);
         String mode = tls.isPresent() ? "mTLS" : "TCP (no mTLS)";
-        log.info("[fw-res] bootstrap transport={} protocol={} listen={} buffer={}B timeout={}s",
-                mode, wireProtocol, address, ForwardUtils.BUFF_CACHE_SIZE, timeOut);
+        log.info("[fw-res] bootstrap transport={} protocol={} listen={} buffer={}B timeout={}s tokens={}",
+                mode, wireProtocol, address, ForwardUtils.BUFF_CACHE_SIZE, timeOut,
+                ForwardingRequestTokens.enabledCount());
+        log.info("[fw-res] request-tokens enabled={}", ForwardingRequestTokens.enabledNames());
         Runnable onBound = () -> log.info("[fw-res] {} listening address={}", mode, address);
         Runnable onStopped = () -> log.info("[fw-res] listener stopped address={}", address);
         BiFunction<ForwardingTransport.Session, IWriter, IReader> readerFactory =
