@@ -1,5 +1,22 @@
 const params = new URLSearchParams(location.search);
+const fromMetrics = params.get("from") === "metrics";
 const state = { name: params.get("name") || "", page: 1, pageSize: 15, timer: null, detail: null, issued: null };
+
+function listHref() {
+  return fromMetrics ? "/metrics.html" : "/app.html";
+}
+
+function detailHref(name) {
+  return "/token.html?name=" + encodeURIComponent(name) + (fromMetrics ? "&from=metrics" : "");
+}
+
+function applyOrigin() {
+  document.querySelector(".back-btn").href = listHref();
+  document.querySelectorAll(".nav a").forEach(function (link) {
+    const metricsLink = link.getAttribute("href") === "/metrics.html";
+    link.classList.toggle("active", fromMetrics ? metricsLink : !metricsLink);
+  });
+}
 
 function t(key) {
   return TunnelI18n.t(key);
@@ -98,7 +115,7 @@ document.getElementById("rename").addEventListener("click", async () => {
     const newName = document.getElementById("new-name").value.trim();
     await TunnelApi.request("/token/update", { name: state.name, newName });
     state.name = newName;
-    history.replaceState(null, "", "/token.html?name=" + encodeURIComponent(newName));
+    history.replaceState(null, "", detailHref(newName));
     await refresh();
   } catch (error) {
     showError(error.message);
@@ -126,7 +143,7 @@ document.getElementById("remove").addEventListener("click", async () => {
   if (!await TunnelUi.confirm(TunnelUi.format(t("confirmDelete"), { name: state.name }))) return;
   try {
     await TunnelApi.request("/token/delete", { name: state.name });
-    location.href = "/app.html";
+    location.href = listHref();
   } catch (error) {
     showError(error.message);
   }
@@ -146,6 +163,7 @@ document.addEventListener("tunnel:lang", () => {
   refresh().catch((error) => showError(error.message));
 });
 
+applyOrigin();
 TunnelUi.bootChrome()
   .then(() => refresh())
   .catch((error) => showError(error.message));

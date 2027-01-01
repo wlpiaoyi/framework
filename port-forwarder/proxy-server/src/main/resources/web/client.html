@@ -10,45 +10,41 @@
   <script src="/js/ui.js"></script>
 </head>
 <body data-title-key="clientPage">
-  <div class="app-shell">
-    <aside class="sidebar">
-      <strong data-i18n="appTitle">lanproxy Admin</strong>
-      <a class="active" href="/app.html" data-i18n="clients">Clients</a>
-      <a href="/app.html?view=metrics" data-i18n="metrics">Metrics</a>
-    </aside>
-    <main class="main">
-      <div class="topbar">
-        <div>
-          <a class="back-btn" href="/app.html">
-            <span aria-hidden="true">←</span>
-            <span data-i18n="back">Back</span>
-          </a>
-          <h1 data-i18n="clientPage">Client</h1>
-          <p class="muted" id="current-view-label"></p>
-        </div>
-        <!-- 顶栏右侧工具区：语言和退出保持同一行。 -->
-        <div class="toolbar">
-          <label class="toolbar-lang" for="theme-select">
-            <span data-i18n="theme">Theme</span>
-            <select id="theme-select">
-              <option value="system" data-i18n="themeSystem">System</option>
-              <option value="light" data-i18n="themeLight">Light</option>
-              <option value="dark" data-i18n="themeDark">Dark</option>
-            </select>
-          </label>
-          <label class="toolbar-lang" for="lang-select">
-            <span data-i18n="language">Language</span>
-            <select id="lang-select">
-              <option value="zh-CN">中文</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-          <button type="button" class="secondary" id="logout-btn" data-i18n="logout">Sign out</button>
-        </div>
+  <div class="layout">
+    <header class="topbar">
+      <div>
+        <a class="back-btn" href="/app.html">
+          <span aria-hidden="true">←</span>
+          <span data-i18n="back">Back</span>
+        </a>
+        <h1 data-i18n="clientPage">Client</h1>
+        <p class="muted" id="current-view-label"></p>
       </div>
-      <p class="error" id="page-error"></p>
-      <div class="panel" id="client-detail"></div>
-    </main>
+      <div class="topbar-tools">
+        <nav class="nav">
+          <a class="active" href="/app.html" data-i18n="clients">Clients</a>
+          <a href="/app.html?view=metrics" data-i18n="metrics">Metrics</a>
+        </nav>
+        <label class="toolbar-lang" for="theme-select">
+          <span data-i18n="theme">Theme</span>
+          <select id="theme-select">
+            <option value="system" data-i18n="themeSystem">System</option>
+            <option value="light" data-i18n="themeLight">Light</option>
+            <option value="dark" data-i18n="themeDark">Dark</option>
+          </select>
+        </label>
+        <label class="toolbar-lang" for="lang-select">
+          <span data-i18n="language">Language</span>
+          <select id="lang-select">
+            <option value="zh-CN">中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <button type="button" class="secondary" id="logout-btn" data-i18n="logout">Sign out</button>
+      </div>
+    </header>
+    <p class="error" id="page-error"></p>
+    <div class="panel" id="client-detail"></div>
   </div>
 
   <div class="dialog-backdrop hidden" id="dialog-backdrop">

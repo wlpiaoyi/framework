@@ -267,11 +267,51 @@ button:disabled { opacity: 0.6; cursor: default; }
 }
 
 .topbar {
+  display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
+  gap: 20px;
   margin-bottom: 16px;
   position: relative;
   z-index: 30;
+}
+
+.topbar-brand {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.topbar-brand h1 {
+  margin: 0 0 4px;
+}
+
+.topbar-brand p {
+  margin: 0;
+}
+
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  margin: 0 0 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctrl);
+  background: var(--secondary);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.back-btn:hover {
+  background: var(--panel-strong);
+}
+
+.topbar-tools {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  margin-left: auto;
 }
 
 .nav { flex-shrink: 0; }
@@ -548,9 +588,20 @@ dialog::backdrop {
   background: rgba(76, 194, 255, 0.20);
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .topbar { flex-wrap: wrap; }
+  .topbar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .topbar-brand,
+  .topbar-tools {
+    flex: 1 1 100%;
+  }
+  .topbar-tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {

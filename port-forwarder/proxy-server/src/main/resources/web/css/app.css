@@ -22,8 +22,6 @@
   --input-bg: rgba(255, 255, 255, 0.72);
   --secondary: rgba(255, 255, 255, 0.55);
   --token-bg: rgba(255, 255, 255, 0.42);
-  --sidebar: rgba(255, 255, 255, 0.46);
-  --sidebar-ink: #1a1a1a;
   --backdrop: rgba(16, 24, 40, 0.28);
   --glass-blur: 28px;
   --backdrop-blur: 18px;
@@ -57,8 +55,6 @@
   --input-bg: rgba(255, 255, 255, 0.06);
   --secondary: rgba(255, 255, 255, 0.08);
   --token-bg: rgba(255, 255, 255, 0.06);
-  --sidebar: rgba(24, 28, 36, 0.58);
-  --sidebar-ink: #f3f3f3;
   --backdrop: rgba(0, 0, 0, 0.46);
   --focus: 0 0 0 2px #1b1f27, 0 0 0 4px var(--accent);
 }
@@ -67,15 +63,9 @@
 
 html, body {
   margin: 0;
-  height: 100%;
   min-height: 100%;
   color: var(--ink);
   font: 14px/1.5 "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-
-/* 管理台由内容区自己滚动，页面本身不跟着列表一起走。登录页仍按整页排布。 */
-body:not(.login-body) {
-  overflow: hidden;
 }
 
 /* 云母底：多层柔光模拟 Windows 11 Mica 取样，让上层毛玻璃能透出色彩。 */
@@ -108,8 +98,8 @@ html[data-theme="light"][data-background-light="on"] body {
 }
 
 /* 页面顶栏原本直接铺在底图上。当前主题有壁纸时改成毛玻璃条，避免字看不清。 */
-html[data-theme="dark"][data-background-dark="on"] .main > .topbar,
-html[data-theme="light"][data-background-light="on"] .main > .topbar {
+html[data-theme="dark"][data-background-dark="on"] .layout > .topbar,
+html[data-theme="light"][data-background-light="on"] .layout > .topbar {
   padding: 14px 16px;
   border-radius: var(--radius-card);
   background: var(--panel);
@@ -136,7 +126,6 @@ a { color: var(--accent); }
 .login-card,
 .panel,
 .dialog,
-.sidebar,
 .fluent-select-btn,
 .fluent-select-menu {
   background: var(--panel);
@@ -165,11 +154,21 @@ a { color: var(--accent); }
 .muted { color: var(--muted); }
 
 .lang-switch,
-.toolbar {
+.toolbar,
+.topbar-tools,
+.nav {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 10px;
+}
+
+.lang-switch,
+.topbar-tools {
+  justify-content: flex-end;
+}
+
+.toolbar {
+  justify-content: flex-start;
 }
 
 .lang-switch {
@@ -292,56 +291,43 @@ button:disabled {
   margin: 0 0 8px;
 }
 
-.app-shell {
-  height: 100vh;
-  height: 100dvh;
-  display: grid;
-  grid-template-columns: 228px 1fr;
-  overflow: hidden;
+.layout {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px;
 }
 
-.sidebar {
-  color: var(--sidebar-ink);
-  padding: 24px 14px;
-  border-radius: 0;
-  border-top: 0;
-  border-bottom: 0;
-  border-left: 0;
-  min-height: 0;
-  overflow: auto;
+.nav {
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
-.sidebar button,
-.sidebar a {
-  display: block;
-  width: 100%;
-  margin-top: 8px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  text-decoration: none;
-  border-color: transparent;
-}
-
-.sidebar a {
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 12px;
   border-radius: var(--radius-ctrl);
-  padding: 8px 12px;
+  color: var(--ink);
+  text-decoration: none;
+  line-height: 1;
 }
 
-.sidebar button:hover,
-.sidebar a:hover {
+.nav a:hover:not(.active) {
   background: var(--secondary);
 }
 
-.sidebar button.active,
-.sidebar a.active {
+.nav a.active {
   background: rgba(0, 120, 212, 0.16);
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
-:root[data-theme="dark"] .sidebar button.active,
-:root[data-theme="dark"] .sidebar a.active {
+:root[data-theme="dark"] .nav a.active {
   background: rgba(76, 194, 255, 0.16);
+}
+
+.panel-toolbar {
+  margin-bottom: 12px;
 }
 
 /* 返回入口做成与其它次要按钮同一套外观，避免再显示成正文超链接。 */
@@ -362,52 +348,7 @@ button:disabled {
   filter: brightness(0.98);
 }
 
-.main {
-  padding: 24px;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* 客户端、统计和映射列表只滚表格，目录标题和操作按钮留在原位。 */
-.main > section,
-.main > .panel {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.main > section > .panel,
-.main > .panel {
-  flex: 1 1 auto;
-  min-height: 0;
-  margin-bottom: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.panel > .topbar,
-.panel > h3 {
-  flex-shrink: 0;
-}
-
-#client-table,
-#metrics-table {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
 .table-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
   overflow: auto;
 }
 
@@ -429,17 +370,10 @@ button:disabled {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.main > .topbar,
-.main > .error {
-  flex-shrink: 0;
-}
-
-.main > .topbar {
-  margin-bottom: 12px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  position: relative;
+  z-index: 30;
 }
 
 .panel > .topbar {
@@ -450,14 +384,15 @@ button:disabled {
   margin: 4px 0 8px;
 }
 
-/* 顶栏毛玻璃会形成独立层叠上下文。抬高页面顶栏，避免飞出的下拉被后面的卡片盖住。 */
-.main > .topbar {
-  position: relative;
-  z-index: 30;
+.layout > .topbar > div {
+  min-width: 0;
 }
 
-.topbar .toolbar {
-  flex-shrink: 0;
+.topbar-tools {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .panel {
@@ -656,16 +591,11 @@ thead th {
 }
 
 @media (max-width: 860px) {
-  .app-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
   .form-grid { grid-template-columns: 1fr; }
   .topbar { flex-wrap: wrap; }
-  .sidebar {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    overflow: visible;
+  .layout > .topbar > .topbar-tools {
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 
@@ -674,7 +604,6 @@ thead th {
   .login-card,
   .panel,
   .dialog,
-  .sidebar,
   .fluent-select-btn,
   .fluent-select-menu,
   .dialog-backdrop,

@@ -12,13 +12,17 @@
 <body data-title-key="tokenDetail">
   <div class="layout">
     <header class="topbar">
-      <div>
+      <div class="topbar-brand">
+        <a class="back-btn" href="/app.html">
+          <span aria-hidden="true">←</span>
+          <span data-i18n="back">Back</span>
+        </a>
         <h1 data-i18n="tokenDetail">Token details</h1>
         <p class="muted" data-i18n="tokenDetailHint">The full token is not shown again on this page.</p>
       </div>
       <div class="topbar-tools">
         <nav class="nav">
-          <a href="/app.html" data-i18n="tokens">Tokens</a>
+          <a class="active" href="/app.html" data-i18n="tokens">Tokens</a>
           <a href="/metrics.html" data-i18n="metrics">Metrics</a>
         </nav>
         <label class="toolbar-lang" for="theme-select">

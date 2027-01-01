@@ -21,7 +21,7 @@ async function loadMetrics() {
   for (const item of data.items) {
     const row = document.createElement("tr");
     row.innerHTML =
-      "<td>" + TunnelUi.escapeHtml(item.name) + "</td>" +
+      "<td><a href=\"/token.html?name=" + encodeURIComponent(item.name) + "&from=metrics\">" + TunnelUi.escapeHtml(item.name) + "</a></td>" +
       "<td>" + (item.enabled ? t("enabled") : t("disabled")) + "</td>" +
       "<td>" + item.connections + "</td>" +
       "<td>" + TunnelApi.formatBytes(item.upBytes) + "</td>" +

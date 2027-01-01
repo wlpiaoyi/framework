@@ -530,8 +530,8 @@ proxy-client
 页面是静态 HTML5，交互全部由原生 JavaScript 完成：
 
 - `index.html`：登录表单
-- `app.html`：左侧导航 + 右侧内容区
-- `client.html`：单个客户端的映射维护页
+- `app.html`：顶部导航 + 下方内容区，布局与 tunnel-server 管理台一致
+- `client.html`：单个客户端的映射维护页，同样使用顶部导航
 - `js/api.js`：`fetch` 调用上述接口，统一处理 `40100`
 - `js/i18n.js`：按 `navigator.language` 加载 `zh-CN` 或 `en`，默认英文
 - `js/clients.js`、`js/mappings.js`、`js/metrics.js`：列表与表单

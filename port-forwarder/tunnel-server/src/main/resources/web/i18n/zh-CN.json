@@ -14,6 +14,7 @@
   "themeDark": "深色",
   "tokens": "令牌",
   "metrics": "统计",
+  "back": "返回",
   "tokenList": "令牌列表",
   "tokenListHint": "列表不显示完整令牌。新建或重新发放成功后只展示一次。",
   "tokenDetail": "令牌详情",
