@@ -9,3 +9,5 @@
 - [tunnel-server Web 管理端需求](../web/requirements.md)
 - [tunnel-server Web 管理端技术文档](../web/technical.md)
 - [tunnel-server Web 管理接口](../web/admin-api.md)
+- [tunnel 通讯端口方向安全问题](../port-direction/README.md)
+- [tunnel-server 握手占用与配额防护方案](../port-direction/handshake-quota-solutions.md)

@@ -1,6 +1,6 @@
 # port-forwarder 安全问题记录
 
-Docker 部署复核见 [§6](#6-docker-compose-部署-tunnel-server)。下面第 1 至第 5 节是 2026-12-18 的隧道协议复核，其中部分问题此后已按对应方案修复，部署时仍需确认实际配置。
+Docker 部署复核见 [§6](#6-docker-compose-部署-tunnel-server)。下面第 1 至第 5 节是 2026-12-18 的隧道协议复核，其中部分问题此后已按对应方案修复，部署时仍需确认实际配置。监听方向、本地口暴露和管理口绑定见 [通讯端口方向安全问题](port-direction/README.md)。
 
 复核日期：2026-12-18。范围：`forword.fix` 分支 `9f62fe9` 上的 tunnel-client → tunnel-server 隧道、目标连接和密钥与日志配置。结论来自源码及 Git 跟踪状态；未验证部署环境的端口暴露范围、实际密钥或日志留存情况。
 

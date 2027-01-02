@@ -15,6 +15,7 @@
 - [管理接口](admin-api.md)
 - [开发计划](development-plan.md)
 - [TLS 凭据](tls-credentials.md)
+- [通讯端口方向安全问题](port-direction/README.md)
 - 启动命令：[`tls.generate.bat`](cmd/tls.generate.bat)、[`server.start.ps1`](cmd/powershell/server.start.ps1)、[`client.start.ps1`](cmd/powershell/client.start.ps1)
 - [Docker Compose 启动 proxy-server](proxy-server-docker-compose.md)
 
