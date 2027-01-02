@@ -82,6 +82,18 @@ public class AdminHttpServerTest {
         assertTrue(list.body().contains("tokenMask"));
         assertTrue(json(list).getAsJsonObject("data").getAsJsonArray("items")
                 .get(0).getAsJsonObject().get("upBytes").isJsonPrimitive());
+
+        HttpResponse<String> metrics = post("/metrics/get", "{}", cookie);
+        assertEquals(200, metrics.statusCode());
+        assertTrue(json(metrics).getAsJsonObject("data").has("occupancy"));
+
+        HttpResponse<String> deniedHandshake = post("/handshake/list", "{}", null);
+        assertEquals(401, deniedHandshake.statusCode());
+        HttpResponse<String> handshakes = post("/handshake/list", "{}", cookie);
+        assertEquals(200, handshakes.statusCode());
+        JsonObject handshakeData = json(handshakes).getAsJsonObject("data");
+        assertTrue(handshakeData.has("occupancy"));
+        assertTrue(handshakeData.getAsJsonArray("items").isEmpty());
     }
 
     @Test

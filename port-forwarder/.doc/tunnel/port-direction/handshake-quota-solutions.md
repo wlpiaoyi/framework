@@ -2,7 +2,7 @@
 
 对应问题：[公网端口扫描评估](public-scan.md) 中“扫描 `30010`：大量握手可能占用连接配额，造成拒绝服务”。
 
-状态：**未实现**。方案 4 用的配置项已经存在，部署时可以直接调整；方案 2、方案 3 需要改代码。本文只约定做法和验收，不改变当前转发协议。
+状态：方案 2 **已实现**；方案 3 未实现；方案 4 用的配置项已经存在，部署时可以直接调整。本文约定做法和验收，不改变当前转发协议。
 
 防火墙或安全组只放行已知客户端地址，仍然是优先手段。本文只覆盖另外三件事：
 
@@ -14,23 +14,24 @@
 
 ## 1. 当前行为
 
-`tunnel-server` 在 `ForwardingTransport.accept()` 里先 `accept()`，再调用 `admit()` 占用会话名额。注释写明：每个已接收会话占一个许可，包括尚未完成 TLS 握手的会话。
+方案 2 落地前，`tunnel-server` 在 `accept()` 后立刻占用 `maxConcurrentSessions`，握手中的连接和已转发会话共用同一个池。
 
-当前仓库示例没有写 `maxConcurrentSessions`，因此使用缺省值 `128`。`handshakeTimeoutMillis` 示例为 `5000`。
+当前实现改为：TLS 入站先占用 `maxPendingHandshakes`，握手和 ALPN 通过后再换成 `maxConcurrentSessions`。当前仓库示例 `maxPendingHandshakes` 为 `32`；未写 `maxConcurrentSessions` 时仍用缺省值 `128`。`handshakeTimeoutMillis` 示例为 `5000`。
 
 随后才做这些事：
 
 1. TLS 1.3 双向握手
 2. 校验协议版本和 ALPN `port-forwarder/2`
-3. 把连接交给 `ServerReader`，再校验每帧 `req-token`
+3. 申请转发会话名额
+4. 把连接交给 `ServerReader`，再校验每帧 `req-token`
 
-握手失败、超时或证书不受信时，会话关闭并归还名额。名额已满时，新连接立即关闭，监听继续，已经建立的转发不受影响。超限日志为 `[fw-socket] capacity reached resource=session`。
+握手失败、超时或证书不受信时，关闭连接并归还握手名额。握手池或转发池已满时，新连接立即关闭，监听继续，已经建立的转发不受影响。超限日志分别为 `[fw-socket] capacity reached resource=handshake` 和 `resource=session`。
 
 因此：
 
 - 没有客户端证书的扫描连不进转发。
-- 大量连接若同时停在握手阶段，会占满这 128 个名额。
-- 名额被占满后，受信 `tunnel-client` 的新连接也会被拒绝。这是可用性问题，不是转发被攻破。
+- 大量连接若同时停在握手阶段，会占满握手池。握手池满时，新连接立即关闭；已经通过认证的转发会话继续工作。
+- 握手池被占满后，新的受信 `tunnel-client` 也要等握手名额释放后才能接入。已经建立的转发不受影响。这是可用性问题，不是转发被攻破。
 - 普通只完成 TCP 探测、随即断开的扫描，占用时间很短。需要防护的是持续占住握手名额的连接。
 
 `legacy-v1` 且关闭 TLS 时没有握手阶段，入站 TCP 会直接占用同一会话配额。下列方案 2 只作用于启用了 TLS 的监听。
@@ -39,7 +40,7 @@
 
 ### 2.1 目标
 
-未完成 mTLS 和应用协议校验的连接，不得占用已经留给受信转发的会话名额。握手池满时，只拒绝新的未认证连接；已经通过校验的会话继续按 `maxConcurrentSessions` 工作。
+未完成 mTLS 和应用协议校验的连接，不得占用已经留给受信转发的会话名额。握手池满时，新的入站连接立即关闭；已经通过校验的会话继续按 `maxConcurrentSessions` 工作。握手名额释放后，新的受信客户端可以再握手。
 
 ### 2.2 计数规则
 
@@ -65,7 +66,7 @@
 "maxConcurrentSessions": 128
 ```
 
-- `maxPendingHandshakes`：正整数。省略时建议取 `32`，且实现时不要让它大于 `maxConcurrentSessions`。
+- `maxPendingHandshakes`：正整数。省略时取 `32`；若 `maxConcurrentSessions` 更小，则取会话上限。显式配置时不能大于 `maxConcurrentSessions`。
 - 缺省值需要小于常见扫描并发，又要大于正常同时上线的 `tunnel-client` 连接数。单条本地应用连接会让客户端独占一条到服务端的隧道，因此服务端峰值约等于各客户端本地并发之和。
 - 启动日志分别打印两个上限。超限日志区分 `resource=handshake` 和 `resource=session`，带累计拒绝数，不记录证书内容。
 
@@ -74,12 +75,13 @@
 - `utils.socket/ForwardingTransport.java`：`listenTls` 路径在 `admit()` 时先占握手许可；`handshake()` 与 `verifyTunnel()` 成功后再换成会话许可。
 - `ForwardingTransport.fromConfig()`：仅 `tunnel-server` 读取 `maxPendingHandshakes`。
 - 普通 `listen()` 路径保持现状，避免改变 `tunnel-client` 本地口和无 TLS 的旧监听。
+- 配置说明见 [port-forwarder 配置](../configuration.md)。示例 `response.json` 已写入 `"maxPendingHandshakes": 32`。
 
 握手超时继续使用现有 `handshakeTimeoutMillis` 和整体 deadline。方案 2 不拉长超时。
 
 ### 2.5 效果与边界
 
-扫描把握手池占满后，已认证会话名额仍在，新的受信客户端仍有机会完成握手并转入转发。若攻击者改用大量已经完成 mTLS 的连接来占 `maxConcurrentSessions`，方案 2 挡不住；那种情况需要客户端证书已经失窃，超出本文范围。
+扫描把握手池占满后，已认证会话继续占用转发名额并转发。此时新的入站连接也会被立即关闭，包括受信客户端。握手名额释放后，新的受信客户端可以完成握手并转入转发。若攻击者改用大量已经完成 mTLS 的连接来占 `maxConcurrentSessions`，方案 2 挡不住；那种情况需要客户端证书已经失窃，超出本文范围。
 
 方案 2 也不限制单个来源反复重试。需要方案 3 或防火墙。
 
@@ -194,14 +196,17 @@ IPv4 与 IPv6 分别按地址字符串计数。经过反向代理时，应用看
 2. 把 `handshakeTimeoutMillis` 保持在数秒级。连接 `30010` 后不发送 TLS 数据，连接应在超时后被关闭，随后新的受信客户端可以连上。
 3. 已建立的转发在上述过程中不被断开。
 
-方案 2、方案 3 实现后再验收：
+方案 2 已实现，可按下面验收：
 
-1. 握手池占满时，日志出现 `resource=handshake`。已认证会话数未到 `maxConcurrentSessions` 时，新的受信客户端仍能完成握手并转发。
+1. 握手池占满时，日志出现 `resource=handshake`。已通过认证的会话继续转发。握手名额释放后，新的受信客户端仍能完成握手并转发。
 2. 转发会话占满时，日志出现 `resource=session`。新的握手即使成功，也不能再进入转发。
-3. 同一来源超过 `maxPendingPerAddress` 或失败次数后，只拒绝该来源的新连接。其他来源的受信客户端仍可接入。
-4. 冷却结束后，该来源可以重新握手。
-5. 日志中没有证书、令牌或业务载荷。
-6. 两端仍为 `tls-v2`。握手失败的连接不能进入 `ServerReader`。
+3. 日志中没有证书、令牌或业务载荷。
+4. 两端仍为 `tls-v2`。握手失败的连接不能进入 `ServerReader`。
+
+方案 3 实现后再验收：
+
+1. 同一来源超过 `maxPendingPerAddress` 或失败次数后，只拒绝该来源的新连接。其他来源的受信客户端仍可接入。
+2. 冷却结束后，该来源可以重新握手。
 
 ## 7. 非目标
 

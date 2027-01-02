@@ -69,6 +69,8 @@ port-forwarder/tunnel-server/src/main/java/.../tunnel/server/
     TokenStore.java
     TokenSessionRegistry.java
     TokenMetrics.java
+    HandshakeHistory.java
+    ConnectionOccupancy.java
     AdminAppearance.java
 port-forwarder/tunnel-server/src/main/resources/web/
   index.html
@@ -309,7 +311,11 @@ port-forwarder/tunnel-server/src/main/resources/web/
 5. 删除令牌后，下一次落地去掉对应文件。
 6. 改名时，内存计数迁到新名称；下一次落地写出新文件名，并去掉旧文件。
 
-当前连接数、在线状态、会话列表和未匹配拒绝摘要不落地。重启后这些值从空开始。
+当前连接数、在线状态、会话列表、未匹配拒绝摘要、握手历史和连接占用不落地。重启后这些值从空开始。
+
+### 8.3 握手历史与连接占用
+
+启用 TLS 的隧道监听在握手结束时通知管理端。记录结果包括通过、握手失败、超时、握手名额已满、转发名额已满和任务未能启动。`HandshakeHistory` 只保留最近 500 条。`/metrics/get` 和 `/handshake/list` 都返回当前握手名额、转发名额占用及累计拒绝次数。统计页用页签分开流量统计和握手历史，两个页签都展示这些占用。
 
 落地文件中的计数写成 JSON 数字。读回时同时接受数字和整数字符串，避免手工改文件后启动失败。
 
@@ -320,7 +326,7 @@ port-forwarder/tunnel-server/src/main/resources/web/
 | `/` | 否 | 登录页 |
 | `/app.html` | 是 | 令牌列表，默认首页 |
 | `/token.html` | 是 | 单条令牌详情、当前会话和该令牌流量。页头有返回按钮 |
-| `/metrics.html` | 是 | 按令牌查看统计并清零。名称可进入该令牌详情 |
+| `/metrics.html` | 是 | 用页签分别展示流量统计和握手历史。名称可进入该令牌详情。每个页签都显示当前连接占用 |
 
 页面支持中文和英文，默认跟随浏览器语言，可在页面上切换。外观支持跟随系统、浅色和深色，选择保存在 Cookie 中。卡片使用毛玻璃。列表和统计默认每 5 秒刷新，可暂停。删除、重新发放、清零和退出前弹出确认。
 
@@ -356,6 +362,7 @@ port-forwarder/tunnel-server/src/main/resources/web/
 | 切断旧会话 | `TokenSessionRegistry` 调用隧道会话关闭 |
 | 连接情况 | 会话登记表提供当前连接快照 |
 | 流量统计 | `TokenMetrics` 按名称累计并落地 |
+| 握手历史与连接占用 | `ForwardingTransport` 通知握手结果；`HandshakeHistory` 保留最近 500 条；`ConnectionOccupancy` 读取当前握手名额和转发名额 |
 | 页面 | `resources/web` 由管理端口输出 |
 
 ## 12. 验收对照

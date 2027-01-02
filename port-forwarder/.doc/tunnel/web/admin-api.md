@@ -120,8 +120,9 @@
 | POST | `/token/delete` | 是 | 删除令牌 |
 | POST | `/token/sessions` | 是 | 某条令牌的当前会话 |
 | POST | `/token/unmatched` | 是 | 未匹配拒绝摘要 |
-| POST | `/metrics/get` | 是 | 按令牌查询统计 |
+| POST | `/metrics/get` | 是 | 按令牌查询统计，并返回当前连接占用 |
 | POST | `/metrics/reset` | 是 | 清零一条令牌的流量 |
+| POST | `/handshake/list` | 是 | 查询握手历史，并返回当前连接占用 |
 
 ## 2. 登录与会话
 
@@ -399,6 +400,18 @@ Set-Cookie: fw_admin=<会话值>; Path=/; HttpOnly; SameSite=Strict
 
 结果按 `name` 排序后分页。
 
+`data` 在分页字段之外还包括当前连接占用 `occupancy`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `handshakeUsed` | number | 当前占用的握手名额 |
+| `handshakeLimit` | number | `maxPendingHandshakes` |
+| `sessionUsed` | number | 当前占用的转发名额 |
+| `sessionLimit` | number | `maxConcurrentSessions` |
+| `rejectedHandshakes` | number | 进程启动后因握手名额不足拒绝的次数 |
+| `rejectedSessions` | number | 进程启动后因转发名额不足拒绝的次数 |
+| `timestamp` | number | 占用采集时间 |
+
 `items` 每一项：
 
 | 字段 | 类型 | 说明 |
@@ -426,6 +439,43 @@ Set-Cookie: fw_admin=<会话值>; Path=/; HttpOnly; SameSite=Strict
 
 名称不存在返回 `40400`。
 
+### 4.3 握手历史
+
+- 类型：`POST`
+- 路径：`/handshake/list`
+- 登录：是
+
+请求参数：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `keyword` | string | 否 | 按对端地址、结果或会话标识包含匹配 |
+| `page` | number | 否 | 缺省为 `1` |
+| `pageSize` | number | 否 | 缺省为 `15` |
+
+结果按结束时间从新到旧分页。进程内最多保留最近 500 条，重启后清空。未启用 TLS 的监听不产生握手记录。
+
+`data` 同时返回当前连接占用 `occupancy`，字段与 `/metrics/get` 相同。
+
+`items` 每一项：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | 本次进程内的握手记录序号 |
+| `clientId` | number | 隧道会话标识 |
+| `peer` | string | 对端地址 |
+| `listenPort` | number | 隧道监听端口 |
+| `startedAt` | number | 开始时间 |
+| `finishedAt` | number | 结束时间 |
+| `durationMs` | number | 握手阶段耗时 |
+| `outcome` | string | `accepted`、`handshake-failed`、`timeout`、`handshake-quota`、`session-quota` 或 `closed` |
+| `handshakeUsed` | number | 该次握手结束时占用的握手名额 |
+| `handshakeLimit` | number | 该次握手结束时的握手上限 |
+| `sessionUsed` | number | 该次握手结束时占用的转发名额 |
+| `sessionLimit` | number | 该次握手结束时的转发上限 |
+
+记录不包含证书、令牌或业务载荷。
+
 ## 5. 页面与静态资源
 
 | 方法 | 路径 | 登录 | 说明 |
@@ -433,7 +483,7 @@ Set-Cookie: fw_admin=<会话值>; Path=/; HttpOnly; SameSite=Strict
 | GET | `/` | 否 | 登录页 |
 | GET | `/app.html` | 是 | 令牌列表 |
 | GET | `/token.html` | 是 | 令牌详情 |
-| GET | `/metrics.html` | 是 | 统计页 |
+| GET | `/metrics.html` | 是 | 统计页。流量统计和握手历史用页签分开展示，每个页签都显示连接占用 |
 | GET | `/css/app.css` | 否 | 样式 |
 | GET | `/js/api.js` | 否 | 接口封装 |
 | GET | `/js/i18n.js` | 否 | 中英文切换 |

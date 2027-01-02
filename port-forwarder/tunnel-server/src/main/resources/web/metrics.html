@@ -10,11 +10,11 @@
   <script src="/js/ui.js"></script>
 </head>
 <body data-title-key="metricsTitle">
-  <div class="layout">
+  <div class="layout layout-wide">
     <header class="topbar">
       <div class="topbar-brand">
-        <h1 data-i18n="metricsTitle">Traffic</h1>
-        <p class="muted" data-i18n="metricsHint">Reset clears uploaded and downloaded bytes. The current connection count stays the same.</p>
+        <h1 data-i18n="metricsTitle">Metrics</h1>
+        <p class="muted" data-i18n="metricsHint">Switch tabs to view traffic or handshake history. Each tab shows current connection occupancy.</p>
       </div>
       <div class="topbar-tools">
         <nav class="nav">
@@ -39,14 +39,22 @@
         <button class="secondary" id="logout" type="button" data-i18n="logout">Sign out</button>
       </div>
     </header>
-    <section class="panel">
+    <div class="tabs" role="tablist">
+      <button class="tab active" type="button" id="tab-traffic" role="tab" aria-selected="true" aria-controls="panel-traffic" data-i18n="trafficTab">Traffic</button>
+      <button class="tab" type="button" id="tab-handshake" role="tab" aria-selected="false" aria-controls="panel-handshake" data-i18n="handshakeTab">Handshake history</button>
+    </div>
+    <p class="error" id="page-error"></p>
+    <section class="panel" id="panel-traffic" role="tabpanel" aria-labelledby="tab-traffic">
+      <h2 data-i18n="trafficOccupancy">Traffic occupancy</h2>
+      <p class="muted" data-i18n="occupancyHint">Handshake slots cover connections still in TLS. Forwarding slots cover authenticated sessions.</p>
+      <div class="detail-grid occupancy-grid" id="traffic-occupancy"></div>
       <div class="toolbar">
         <input id="keyword" data-i18n-placeholder="searchName" placeholder="Search by name">
         <button type="button" id="search" data-i18n="search">Search</button>
         <button type="button" id="refresh" data-i18n="refresh">Refresh</button>
         <label><input id="auto-refresh" type="checkbox" checked> <span data-i18n="autoRefresh">Refresh every 5 seconds</span></label>
       </div>
-      <p class="error" id="page-error"></p>
+      <p class="muted" data-i18n="trafficHint">Reset clears uploaded and downloaded bytes. The current connection count stays the same.</p>
       <table>
         <thead>
           <tr>
@@ -65,6 +73,37 @@
         <button class="secondary" type="button" id="prev" data-i18n="prevPage">Previous</button>
         <span id="page-info"></span>
         <button class="secondary" type="button" id="next" data-i18n="nextPage">Next</button>
+      </div>
+    </section>
+    <section class="panel hidden" id="panel-handshake" role="tabpanel" aria-labelledby="tab-handshake">
+      <h2 data-i18n="handshakeOccupancy">Handshake occupancy</h2>
+      <p class="muted" data-i18n="occupancyHint">Handshake slots cover connections still in TLS. Forwarding slots cover authenticated sessions.</p>
+      <div class="detail-grid occupancy-grid" id="handshake-occupancy"></div>
+      <div class="toolbar">
+        <input id="handshake-keyword" data-i18n-placeholder="searchHandshake" placeholder="Search by peer, result or session">
+        <button type="button" id="handshake-search" data-i18n="search">Search</button>
+        <button type="button" id="handshake-refresh" data-i18n="refresh">Refresh</button>
+        <label><input id="handshake-auto-refresh" type="checkbox" checked> <span data-i18n="autoRefresh">Refresh every 5 seconds</span></label>
+      </div>
+      <p class="muted" data-i18n="handshakeHint">The list keeps the latest handshake results in memory. Restarting the process clears it.</p>
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="finishedAt">Finished</th>
+            <th data-i18n="peer">Peer</th>
+            <th data-i18n="session">Session</th>
+            <th data-i18n="handshakeResult">Result</th>
+            <th data-i18n="duration">Duration</th>
+            <th data-i18n="handshakeSlots">Handshake slots</th>
+            <th data-i18n="sessionSlots">Forwarding slots</th>
+          </tr>
+        </thead>
+        <tbody id="handshake-rows"></tbody>
+      </table>
+      <div class="pager">
+        <button class="secondary" type="button" id="handshake-prev" data-i18n="prevPage">Previous</button>
+        <span id="handshake-page-info"></span>
+        <button class="secondary" type="button" id="handshake-next" data-i18n="nextPage">Next</button>
       </div>
     </section>
   </div>

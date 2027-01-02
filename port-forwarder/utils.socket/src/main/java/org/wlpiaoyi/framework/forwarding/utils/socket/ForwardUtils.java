@@ -42,6 +42,9 @@ public class ForwardUtils {
     /** 加载后的进程配置；顶层键不可改，调用者应将其中的值也视为只读。 */
     @Getter
     private static Map CONFIG_MAP = null;
+    /** 最近一次 {@link #loadMap(ConfigSide)} 的进程角色；未加载时为 {@code null}。 */
+    @Getter
+    private static ConfigSide configSide = null;
     private static OutputMode outputMode = OutputMode.LOGS;
     private static boolean debugEnabled;
 
@@ -59,6 +62,7 @@ public class ForwardUtils {
         OutputMode mode = resolveOutputMode(config, side);
         boolean debug = resolveDebugEnabled(config, side);
         CONFIG_MAP = config;
+        configSide = side;
         outputMode = mode;
         debugEnabled = debug;
         ForwardingLogging.applyFromConfig();

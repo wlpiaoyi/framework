@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingRequestTokens;
 import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingRequestTokens.ServerToken;
+import org.wlpiaoyi.framework.forwarding.utils.socket.ForwardingTransport;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -27,7 +28,7 @@ public final class WebAdminRuntime implements AutoCloseable {
         this.http = http;
     }
 
-    public static WebAdminRuntime start(WebManagementConfig config) throws IOException {
+    public static WebAdminRuntime start(WebManagementConfig config, ForwardingTransport transport) throws IOException {
         TokenStore store = new TokenStore(Path.of(ForwardingRequestTokens.SERVER_FILE));
         TokenMetrics metrics = new TokenMetrics(config.metricsDir(), store.lock());
         metrics.load();
@@ -36,7 +37,10 @@ public final class WebAdminRuntime implements AutoCloseable {
         metrics.retain(names);
         TokenSessionRegistry registry = new TokenSessionRegistry();
         TokenRuntime runtime = new TokenRuntime(registry, metrics);
-        AdminService service = new AdminService(store, registry, metrics, config.username());
+        HandshakeHistory handshakes = new HandshakeHistory(transport);
+        ConnectionOccupancy occupancy = ConnectionOccupancy.of(transport);
+        if (transport != null) transport.addHandshakeObserver(handshakes);
+        AdminService service = new AdminService(store, registry, metrics, handshakes, occupancy, config.username());
         AdminSession session = new AdminSession(config.username(), config.password());
         AdminHttpServer http = new AdminHttpServer(config, service, session);
         try {

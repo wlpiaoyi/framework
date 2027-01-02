@@ -5,7 +5,7 @@
 - **tunnel-client** 读取 `fw_config/tunnel/request.json`：`host` 是要连接的 tunnel-server 地址（`主机:端口`，IPv6 用 `[地址]:端口`），`dict` 定义本地监听端口和对应目标，`req-token` 是本进程的 `long` 令牌。旧协议使用 `publicKey` 指定帧加密的公钥文件。
 - **tunnel-server** 读取 `fw_config/tunnel/response.json`：`bindAddress` 是必填的监听地址，`port` 取值 `1–65535`。客户端令牌名单单独放在 `fw_config/tunnel/req-tokens.json`。Web 管理端配置写在同一文件的 `web-management` 中。旧协议使用 `privateKey` 指定帧加密的私钥文件。示例只监听 `127.0.0.1`；跨主机部署时改为 tunnel-server 的实际监听地址。
 
-两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。配置及其中的相对密钥路径都以进程工作目录为基准。
+两个文件都可独立设置 `outputMode`、`timeOut`（入站读取超时，单位秒）、`maxConcurrentSessions` 和 `maxOutboundSockets`。`tunnel-server` 还可设置 `maxPendingHandshakes`，限制尚未完成 TLS 握手的入站连接数；省略时取 `32`，若 `maxConcurrentSessions` 更小则取会话上限。显式配置时不能大于 `maxConcurrentSessions`。握手通过后才占用 `maxConcurrentSessions`。`tunnel-client` 不读取该字段。配置及其中的相对密钥路径都以进程工作目录为基准。
 
 升级旧部署时，将原 `config.json` 里的 `host`、`dict` 迁到 tunnel-client，并将原 `host` 的端口用作 tunnel-server 的 `port`。其余通用参数按需分别保留。新版不再读取 `config.json`。不要迁移曾随仓库提供的 RSA 密钥；按下文切换到 `tls-v2`。
 

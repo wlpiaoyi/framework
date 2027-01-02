@@ -41,7 +41,7 @@ public class Server implements AutoCloseable {
     public void run() throws IOException, InterruptedException {
         WebManagementConfig web = WebManagementConfig.fromProcessConfig();
         if (web.enabled()) {
-            admin = WebAdminRuntime.start(web);
+            admin = WebAdminRuntime.start(web, transport);
             tokenRuntime = admin.runtime();
         }
         var address = ForwardUtils.getResponseBindEndpoint();

@@ -117,6 +117,7 @@ final class AdminHttpServer implements AutoCloseable {
                 case "/token/unmatched" -> writeOk(exchange, service.unmatched());
                 case "/metrics/get" -> writeOk(exchange, service.metrics(body));
                 case "/metrics/reset" -> writeOk(exchange, service.resetMetrics(body));
+                case "/handshake/list" -> writeOk(exchange, service.handshakes(body));
                 default -> write(exchange, 404, 40400, "not found", null, null);
             }
         } catch (AdminException e) {

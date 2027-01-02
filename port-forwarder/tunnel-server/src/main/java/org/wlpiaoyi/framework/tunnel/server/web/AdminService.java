@@ -26,12 +26,21 @@ final class AdminService {
     private final TokenStore store;
     private final TokenSessionRegistry registry;
     private final TokenMetrics metrics;
+    private final HandshakeHistory handshakes;
+    private final ConnectionOccupancy occupancy;
     private final String adminUsername;
 
     AdminService(TokenStore store, TokenSessionRegistry registry, TokenMetrics metrics, String adminUsername) {
+        this(store, registry, metrics, HandshakeHistory.disabled(), ConnectionOccupancy.unavailable(), adminUsername);
+    }
+
+    AdminService(TokenStore store, TokenSessionRegistry registry, TokenMetrics metrics,
+                 HandshakeHistory handshakes, ConnectionOccupancy occupancy, String adminUsername) {
         this.store = store;
         this.registry = registry;
         this.metrics = metrics;
+        this.handshakes = handshakes;
+        this.occupancy = occupancy;
         this.adminUsername = adminUsername;
     }
 
@@ -143,7 +152,21 @@ final class AdminService {
             rows.add(metricView(token, now));
         }
         rows.sort(Comparator.comparing(row -> (String) row.get("name")));
-        return pageResult(rows, body);
+        Map<String, Object> data = pageResult(rows, body);
+        data.put("occupancy", occupancy.snapshot().view());
+        return data;
+    }
+
+    Map<String, Object> handshakes(JsonObject body) {
+        String keyword = optionalKeyword(body);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (HandshakeHistory.HandshakeRecord record : handshakes.snapshot()) {
+            if (keyword != null && !matchesHandshake(record, keyword)) continue;
+            rows.add(handshakeView(record));
+        }
+        Map<String, Object> data = pageResult(rows, body);
+        data.put("occupancy", occupancy.snapshot().view());
+        return data;
     }
 
     Map<String, Object> resetMetrics(JsonObject body) {
@@ -158,6 +181,35 @@ final class AdminService {
         }
         log.info("[fw-res] admin-metrics-reset username={} name={}", adminUsername, name);
         return metricView(token, System.currentTimeMillis());
+    }
+
+    private static boolean matchesHandshake(HandshakeHistory.HandshakeRecord record, String keyword) {
+        var event = record.event();
+        return contains(event.peer(), keyword) || contains(event.outcome(), keyword)
+                || String.valueOf(event.clientId()).contains(keyword);
+    }
+
+    private static boolean contains(String value, String keyword) {
+        return value != null && value.contains(keyword);
+    }
+
+    private static Map<String, Object> handshakeView(HandshakeHistory.HandshakeRecord record) {
+        var event = record.event();
+        var occupancy = record.occupancy();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", record.id());
+        row.put("clientId", event.clientId());
+        row.put("peer", event.peer());
+        row.put("listenPort", event.listenPort());
+        row.put("startedAt", event.startedAt());
+        row.put("finishedAt", event.finishedAt());
+        row.put("durationMs", Math.max(0, event.finishedAt() - event.startedAt()));
+        row.put("outcome", event.outcome());
+        row.put("handshakeUsed", occupancy.handshakeUsed());
+        row.put("handshakeLimit", occupancy.handshakeLimit());
+        row.put("sessionUsed", occupancy.sessionUsed());
+        row.put("sessionLimit", occupancy.sessionLimit());
+        return row;
     }
 
     private Map<String, Object> tokenView(ServerToken token) {

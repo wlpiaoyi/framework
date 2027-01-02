@@ -332,6 +332,98 @@ public class ForwardingTlsTest {
         }
     }
 
+    @Test
+    public void pendingHandshakeLimitDoesNotConsumeForwardingSlots() throws Exception {
+        try (var hub = new ForwardingTransport(2, 2, 1);
+             var trusted = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 4000, TLS_V2),
+                    (session, writer) -> new Reader(writer), () -> {}, () -> {}).port();
+
+            trusted.setSoTimeout(5000);
+            trusted.connect(new InetSocketAddress("localhost", port), 5000);
+            trusted.startHandshake();
+            await(() -> hub.forwardingSessions() == 1 && hub.pendingHandshakes() == 0);
+
+            try (var holder = localClient(port)) {
+                await(() -> hub.pendingHandshakes() == 1);
+                try (var excess = localClient(port)) {
+                    assertTlsListenerClosed(excess);
+                }
+                assertEquals(1, hub.rejectedHandshakes());
+                assertEquals(1, hub.forwardingSessions());
+                trusted.getOutputStream().write(9);
+                // 已认证会话仍占用转发名额；握手池被占满时它不能被拆掉。
+                assertTrue(trusted.isConnected());
+                assertFalse(trusted.isClosed());
+            }
+            await(() -> hub.pendingHandshakes() == 0);
+            try (var next = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+                next.setSoTimeout(5000);
+                next.connect(new InetSocketAddress("localhost", port), 5000);
+                next.startHandshake();
+                await(() -> hub.forwardingSessions() == 2);
+            }
+        }
+    }
+
+    @Test
+    public void authenticatedHandshakeStillNeedsAFreeForwardingSlot() throws Exception {
+        try (var hub = new ForwardingTransport(1, 1, 1);
+             var first = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 4000, TLS_V2),
+                    (session, writer) -> new Reader(writer), () -> {}, () -> {}).port();
+            first.setSoTimeout(5000);
+            first.connect(new InetSocketAddress("localhost", port), 5000);
+            first.startHandshake();
+            await(() -> hub.forwardingSessions() == 1);
+
+            try (var second = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+                second.setSoTimeout(5000);
+                second.connect(new InetSocketAddress("localhost", port), 5000);
+                second.startHandshake();
+                assertClosed(second);
+            }
+            await(() -> hub.rejectedSessions() == 1 && hub.forwardingSessions() == 1);
+            assertFalse(first.isClosed());
+        }
+    }
+
+    @Test
+    public void handshakeObserverRecordsAcceptAndQuotaReject() throws Exception {
+        var outcomes = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try (var hub = new ForwardingTransport(1, 1, 1);
+             var trusted = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+            hub.addHandshakeObserver(event -> outcomes.add(event.outcome()));
+            int port = hub.listenTls(new InetSocketAddress(LOOPBACK, 0), 0,
+                    tls(TUNNEL_RESPONSE, "hub", "trusted-request", 4000, TLS_V2),
+                    (session, writer) -> new Reader(writer), () -> {}, () -> {}).port();
+            trusted.setSoTimeout(5000);
+            trusted.connect(new InetSocketAddress("localhost", port), 5000);
+            trusted.startHandshake();
+            await(() -> outcomes.contains(ForwardingTransport.HANDSHAKE_ACCEPTED));
+
+            try (var second = tls(TUNNEL_REQUEST, "request", "trusted-hub", 5000, TLS_V2).newClientSocket()) {
+                second.setSoTimeout(5000);
+                second.connect(new InetSocketAddress("localhost", port), 5000);
+                second.startHandshake();
+                assertClosed(second);
+            }
+            await(() -> outcomes.contains(ForwardingTransport.HANDSHAKE_SESSION_QUOTA));
+        }
+    }
+
+    @Test
+    public void pendingHandshakeLimitCannotExceedSessionLimit() {
+        assertThrows(IllegalArgumentException.class, () -> new ForwardingTransport(2, 2, 3));
+        assertEquals(2, ForwardingTransport.pendingHandshakes(Map.of(), 2));
+        assertEquals(32, ForwardingTransport.pendingHandshakes(Map.of(), 128));
+        assertEquals(8, ForwardingTransport.pendingHandshakes(Map.of("maxPendingHandshakes", 8), 128));
+        assertThrows(IllegalArgumentException.class,
+                () -> ForwardingTransport.pendingHandshakes(Map.of("maxPendingHandshakes", 64), 32));
+    }
+
     private static Reader proxy(ForwardingTransport.Session session, IWriter caller, String host, int port,
                                 ForwardingTls tls) {
         return new Reader(caller) {

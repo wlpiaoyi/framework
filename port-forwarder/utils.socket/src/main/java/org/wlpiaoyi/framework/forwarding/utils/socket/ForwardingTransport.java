@@ -19,7 +19,9 @@ import java.net.SocketAddress;
 import java.net.SocketTimeoutException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -40,19 +42,33 @@ import java.util.function.Function;
  * 每个端口由独立的非守护平台线程执行 {@code accept()}。监听线程只接收和登记连接；
  * 入站握手由入站任务负责；出站握手由发起建连的任务完成，通过后才启动对应的出站读任务。
  * 默认每个读任务使用一个虚拟线程，实际并发量由入站会话和出站 socket 配额限制，
- * 达到上限时立即拒绝，不排队等待许可。
+ * 达到上限时立即拒绝，不排队等待许可。TLS 入站在握手完成前只占用握手名额，
+ * 通过后再换成转发会话名额，避免未认证连接占满转发池。
  */
 @Slf4j
 public final class ForwardingTransport implements AutoCloseable {
     public static final int DEFAULT_MAX_SESSIONS = 128;
+    public static final int DEFAULT_MAX_PENDING_HANDSHAKES = 32;
+    public static final String HANDSHAKE_ACCEPTED = "accepted";
+    public static final String HANDSHAKE_FAILED = "handshake-failed";
+    public static final String HANDSHAKE_TIMEOUT = "timeout";
+    public static final String HANDSHAKE_QUOTA = "handshake-quota";
+    public static final String HANDSHAKE_SESSION_QUOTA = "session-quota";
+    public static final String HANDSHAKE_CLOSED = "closed";
 
     private final ExecutorService io;
     private final ScheduledThreadPoolExecutor handshakeDeadlines;
-    /** 每个已接收会话占一个许可，包括尚未完成 TLS 握手的会话。 */
+    private final int maxSessions;
+    private final int maxPendingHandshakes;
+    /** 已通过 TLS 与协议校验、进入转发的会话许可。 */
     private final Semaphore sessionSlots;
+    /** TLS 入站在握手完成前占用的许可；普通 TCP 监听不使用。 */
+    private final Semaphore handshakeSlots;
     /** 每条正在建连或已建立的出站链路占一个许可。 */
     private final Semaphore outboundSlots;
+    private final CopyOnWriteArrayList<HandshakeObserver> handshakeObservers = new CopyOnWriteArrayList<>();
     private final AtomicLong rejectedSessions = new AtomicLong();
+    private final AtomicLong rejectedHandshakes = new AtomicLong();
     private final AtomicLong rejectedOutbound = new AtomicLong();
     private final Set<ServerSocket> listeners = new HashSet<>();
     private final Set<Session> sessions = new HashSet<>();
@@ -61,27 +77,72 @@ public final class ForwardingTransport implements AutoCloseable {
     private boolean closed;
 
     public ForwardingTransport(int maxSessions, int maxOutboundSockets) {
-        this(maxSessions, maxOutboundSockets, Thread.ofVirtual().name("fw-io-", 0).factory());
+        this(maxSessions, maxOutboundSockets, defaultPendingHandshakes(maxSessions),
+                Thread.ofVirtual().name("fw-io-", 0).factory());
+    }
+
+    public ForwardingTransport(int maxSessions, int maxOutboundSockets, int maxPendingHandshakes) {
+        this(maxSessions, maxOutboundSockets, maxPendingHandshakes,
+                Thread.ofVirtual().name("fw-io-", 0).factory());
     }
 
     ForwardingTransport(int maxSessions, int maxOutboundSockets, ThreadFactory threadFactory) {
-        if (maxSessions < 1 || maxOutboundSockets < 1) {
+        this(maxSessions, maxOutboundSockets, defaultPendingHandshakes(maxSessions), threadFactory);
+    }
+
+    ForwardingTransport(int maxSessions, int maxOutboundSockets, int maxPendingHandshakes, ThreadFactory threadFactory) {
+        if (maxSessions < 1 || maxOutboundSockets < 1 || maxPendingHandshakes < 1) {
             throw new IllegalArgumentException("Connection limits must be positive");
+        }
+        if (maxPendingHandshakes > maxSessions) {
+            throw new IllegalArgumentException("maxPendingHandshakes must not exceed maxConcurrentSessions");
         }
         io = Executors.newThreadPerTaskExecutor(threadFactory);
         handshakeDeadlines = new ScheduledThreadPoolExecutor(1,
                 Thread.ofPlatform().daemon().name("fw-tls-deadline-", 0).factory());
         handshakeDeadlines.setRemoveOnCancelPolicy(true);
+        this.maxSessions = maxSessions;
+        this.maxPendingHandshakes = maxPendingHandshakes;
         sessionSlots = new Semaphore(maxSessions);
+        handshakeSlots = new Semaphore(maxPendingHandshakes);
         outboundSlots = new Semaphore(maxOutboundSockets);
+    }
+
+    public void addHandshakeObserver(HandshakeObserver observer) {
+        if (observer != null) handshakeObservers.addIfAbsent(observer);
+    }
+
+    public int maxConcurrentSessions() {
+        return maxSessions;
+    }
+
+    public int maxPendingHandshakes() {
+        return maxPendingHandshakes;
     }
 
     public static ForwardingTransport fromConfig() {
         var config = ForwardUtils.getCONFIG_MAP();
         int maxSessions = MapUtils.getInteger(config, "maxConcurrentSessions", DEFAULT_MAX_SESSIONS);
         int maxOutbound = MapUtils.getInteger(config, "maxOutboundSockets", maxSessions);
-        log.info("[fw-socket] limits maxConcurrentSessions={} maxOutboundSockets={}", maxSessions, maxOutbound);
-        return new ForwardingTransport(maxSessions, maxOutbound);
+        // 只有 tunnel-server 的 TLS 入站需要握手池；客户端本地口继续只使用会话配额。
+        int maxPending = ForwardUtils.getConfigSide() == ForwardUtils.ConfigSide.TUNNEL_RESPONSE
+                ? pendingHandshakes(config, maxSessions) : defaultPendingHandshakes(maxSessions);
+        log.info("[fw-socket] limits maxConcurrentSessions={} maxOutboundSockets={} maxPendingHandshakes={}",
+                maxSessions, maxOutbound, maxPending);
+        return new ForwardingTransport(maxSessions, maxOutbound, maxPending);
+    }
+
+    static int defaultPendingHandshakes(int maxSessions) {
+        return Math.min(DEFAULT_MAX_PENDING_HANDSHAKES, Math.max(maxSessions, 1));
+    }
+
+    static int pendingHandshakes(Map<?, ?> config, int maxSessions) {
+        int pending = MapUtils.getInteger(config, "maxPendingHandshakes", defaultPendingHandshakes(maxSessions));
+        if (pending < 1) throw new IllegalArgumentException("maxPendingHandshakes must be positive");
+        if (pending > maxSessions) {
+            throw new IllegalArgumentException("maxPendingHandshakes must not exceed maxConcurrentSessions");
+        }
+        return pending;
     }
 
     public record Listener(int port, Thread thread) {
@@ -164,25 +225,46 @@ public final class ForwardingTransport implements AutoCloseable {
             onBound.run();
             while (!listener.isClosed()) {
                 Socket socket = listener.accept();
-                Session session = admit(socket, nextId.updateAndGet(id -> id == Integer.MAX_VALUE ? 1 : id + 1));
+                boolean pendingHandshake = tls != null;
+                int clientId = nextId.updateAndGet(id -> id == Integer.MAX_VALUE ? 1 : id + 1);
+                long startedAt = System.currentTimeMillis();
+                Session session = admit(socket, clientId, pendingHandshake);
                 if (session == null) {
+                    if (pendingHandshake && !isClosed()) {
+                        notifyHandshake(socket.getLocalPort(), clientId, peerOf(socket), startedAt, HANDSHAKE_QUOTA);
+                    }
                     closeSocket(socket);
                     continue;
                 }
                 try {
                     session.startTask("inbound-task-ended", () -> {
+                        AtomicBoolean recorded = new AtomicBoolean();
                         try {
-                            // 先验证 TLS 和隧道协议，再创建应用 reader；认证失败不会交付业务帧。
+                            // 先验证 TLS 和隧道协议，再换成转发名额；认证失败不会交付业务帧。
                             if (tls != null) {
                                 var secureSocket = (SSLSocket) socket;
-                                handshake(secureSocket, tls.handshakeTimeoutMillis);
-                                verifyTunnel(secureSocket, tls, session.id);
+                                try {
+                                    handshake(secureSocket, tls.handshakeTimeoutMillis);
+                                    verifyTunnel(secureSocket, tls, session.id);
+                                } catch (SocketTimeoutException e) {
+                                    recordHandshake(recorded, session, startedAt, HANDSHAKE_TIMEOUT);
+                                    throw e;
+                                } catch (IOException e) {
+                                    recordHandshake(recorded, session, startedAt, HANDSHAKE_FAILED);
+                                    throw e;
+                                }
+                                if (!session.promoteToForwarding()) {
+                                    recordHandshake(recorded, session, startedAt, HANDSHAKE_SESSION_QUOTA);
+                                    return;
+                                }
+                                recordHandshake(recorded, session, startedAt, HANDSHAKE_ACCEPTED);
                             }
                             socket.setSoTimeout(timeoutMillis);
                             var writer = new SocketWriter(socket, session, "inbound");
                             if (log.isDebugEnabled()) writer.debugOpen(timeoutMillis);
                             read(readerFactory.apply(session, writer), writer, tls == null);
                         } catch (IOException e) {
+                            if (tls != null) recordHandshake(recorded, session, startedAt, HANDSHAKE_FAILED);
                             // 监听继续运行；当前任务的 finally 会关闭会话并归还配额。
                             if (log.isDebugEnabled()) {
                                 log.debug("[fw-socket] admission-failed listenPort={} clientId={} local={} remote={} cause={}",
@@ -192,6 +274,9 @@ public final class ForwardingTransport implements AutoCloseable {
                         }
                     });
                 } catch (RejectedExecutionException e) {
+                    if (pendingHandshake) {
+                        notifyHandshake(session.listenPort, session.id, peerOf(socket), startedAt, HANDSHAKE_CLOSED);
+                    }
                     session.close("inbound-task-rejected");
                 } catch (RuntimeException | Error e) {
                     session.close("inbound-task-start-failed");
@@ -248,16 +333,18 @@ public final class ForwardingTransport implements AutoCloseable {
         }
     }
 
-    private Session admit(Socket socket, int id) {
+    private Session admit(Socket socket, int id, boolean pendingHandshake) {
         synchronized (lifecycle) {
             if (closed) return null;
-            if (sessionSlots.tryAcquire()) {
-                Session session = new Session(socket, id);
+            Semaphore slots = pendingHandshake ? handshakeSlots : sessionSlots;
+            if (slots.tryAcquire()) {
+                Session session = new Session(socket, id, pendingHandshake);
                 sessions.add(session);
                 return session;
             }
         }
-        recordRejection(rejectedSessions, "session", socket.getLocalPort());
+        if (pendingHandshake) recordRejection(rejectedHandshakes, "handshake", socket.getLocalPort());
+        else recordRejection(rejectedSessions, "session", socket.getLocalPort());
         return null;
     }
 
@@ -274,12 +361,45 @@ public final class ForwardingTransport implements AutoCloseable {
         }
     }
 
+    public int pendingHandshakes() {
+        synchronized (lifecycle) {
+            int pending = 0;
+            for (Session session : sessions) {
+                if (session.holdsHandshakePermit()) pending++;
+            }
+            return pending;
+        }
+    }
+
+    public int forwardingSessions() {
+        synchronized (lifecycle) {
+            int forwarding = 0;
+            for (Session session : sessions) {
+                if (session.holdsSessionPermit()) forwarding++;
+            }
+            return forwarding;
+        }
+    }
+
     public long rejectedSessions() {
         return rejectedSessions.get();
     }
 
+    public long rejectedHandshakes() {
+        return rejectedHandshakes.get();
+    }
+
     public long rejectedOutbound() {
         return rejectedOutbound.get();
+    }
+
+    public record HandshakeEvent(int listenPort, int clientId, String peer, long startedAt, long finishedAt,
+                                 String outcome) {
+    }
+
+    @FunctionalInterface
+    public interface HandshakeObserver {
+        void handshakeFinished(HandshakeEvent event);
     }
 
     @Override
@@ -311,11 +431,40 @@ public final class ForwardingTransport implements AutoCloseable {
         private int tasks;
         private boolean closing;
         private boolean socketsClosed;
+        /** 当前占用的入站许可：握手中、已转发，或提升失败后已释放。 */
+        private Permit permit;
 
-        private Session(Socket inbound, int id) {
+        private Session(Socket inbound, int id, boolean pendingHandshake) {
             this.inbound = inbound;
             this.listenPort = inbound.getLocalPort();
             this.id = id;
+            this.permit = pendingHandshake ? Permit.HANDSHAKE : Permit.SESSION;
+        }
+
+        private boolean holdsHandshakePermit() {
+            return permit == Permit.HANDSHAKE;
+        }
+
+        private boolean holdsSessionPermit() {
+            return permit == Permit.SESSION;
+        }
+
+        /**
+         * 握手和协议校验通过后，先归还握手名额，再申请转发名额。
+         * 转发名额不足时立即失败，不把已认证连接退回握手池排队。
+         */
+        private boolean promoteToForwarding() {
+            synchronized (lifecycle) {
+                if (permit != Permit.HANDSHAKE) return permit == Permit.SESSION;
+                handshakeSlots.release();
+                permit = Permit.NONE;
+                if (closed || !sessionSlots.tryAcquire()) {
+                    if (!closed) recordRejection(rejectedSessions, "session", listenPort);
+                    return false;
+                }
+                permit = Permit.SESSION;
+                return true;
+            }
         }
 
         /** Called by the inbound reader to open a bounded outbound channel. */
@@ -438,10 +587,15 @@ public final class ForwardingTransport implements AutoCloseable {
         private void releaseIfFinished() {
             if (!socketsClosed || tasks != 0) return;
             synchronized (lifecycle) {
-                if (sessions.remove(this)) sessionSlots.release();
+                if (!sessions.remove(this)) return;
+                if (permit == Permit.HANDSHAKE) handshakeSlots.release();
+                else if (permit == Permit.SESSION) sessionSlots.release();
+                permit = Permit.NONE;
             }
         }
     }
+
+    private enum Permit { NONE, HANDSHAKE, SESSION }
 
     private static void read(IReader reader, SocketWriter channel, boolean initialRead) {
         Socket socket = channel.socket;
@@ -482,6 +636,42 @@ public final class ForwardingTransport implements AutoCloseable {
             if (log.isDebugEnabled()) channel.debug("read-end", -1, outcome);
             if (began) reader.end(id);
         }
+    }
+
+    private boolean isClosed() {
+        synchronized (lifecycle) {
+            return closed;
+        }
+    }
+
+    private void recordHandshake(AtomicBoolean recorded, Session session, long startedAt, String outcome) {
+        if (recorded.compareAndSet(false, true)) {
+            notifyHandshake(session.listenPort, session.id, peerOf(session.inbound), startedAt, outcome);
+        }
+    }
+
+    private void notifyHandshake(int listenPort, int clientId, String peer, long startedAt, String outcome) {
+        if (handshakeObservers.isEmpty()) return;
+        HandshakeEvent event = new HandshakeEvent(listenPort, clientId, peer, startedAt,
+                System.currentTimeMillis(), outcome);
+        for (HandshakeObserver observer : handshakeObservers) {
+            try {
+                observer.handshakeFinished(event);
+            } catch (RuntimeException e) {
+                log.debug("[fw-socket] handshake-observer-failed listenPort={} clientId={} cause={}",
+                        listenPort, clientId, e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private static String peerOf(Socket socket) {
+        if (socket == null) return "-";
+        SocketAddress address = socket.getRemoteSocketAddress();
+        if (address instanceof InetSocketAddress inet) {
+            String host = inet.getAddress() == null ? inet.getHostString() : inet.getAddress().getHostAddress();
+            return host + ":" + inet.getPort();
+        }
+        return address == null ? "-" : address.toString();
     }
 
     private static void closeSocket(Closeable socket) {

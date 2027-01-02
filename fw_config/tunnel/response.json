@@ -9,6 +9,21 @@
     "outputMode = dashboard：response 不支持此模式。"
   ],
   "timeOut": 3600,
+  "maxPendingHandshakes": 32,
+  "maxPendingHandshakesDesc": [
+    "限制尚未完成 TLS 握手和协议校验的入站连接数。",
+    "省略时取 32；若 maxConcurrentSessions 更小，则取会话上限。",
+    "必须是正整数，且不能大于 maxConcurrentSessions。",
+    "握手通过后释放该名额，再申请 maxConcurrentSessions。握手池满时新连接立即关闭，已建立的转发不受影响。",
+    "仅 tunnel-server 读取该字段；tunnel-client 本地监听不使用。"
+  ],
+  "maxConcurrentSessions": 128,
+  "maxConcurrentSessionsDesc": [
+    "已通过 TLS 与协议校验、进入转发的入站会话上限。",
+    "省略时取 128，必须是正整数。",
+    "达到上限时拒绝新的转发会话，已经建立的会话继续工作。",
+    "legacy-v1 且关闭 TLS 时没有握手阶段，入站 TCP 直接占用该配额。"
+  ],
   "wireProtocol": "tls-v2",
   "wireProtocolDesc": [
     "wireProtocol = tls-v2（推荐）：必须启用 TLS 1.3 双向认证，整个转发帧由 TLS 保护，不使用旧 RSA 密钥。",

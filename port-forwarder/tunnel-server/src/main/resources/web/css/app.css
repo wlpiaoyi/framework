@@ -266,6 +266,20 @@ button:disabled { opacity: 0.6; cursor: default; }
   padding: 20px;
 }
 
+.layout-wide {
+  max-width: 1280px;
+}
+
+.section-subtitle {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.occupancy-grid {
+  margin: 12px 0 16px;
+}
+
 .topbar {
   display: flex;
   justify-content: space-between;
@@ -336,6 +350,36 @@ button:disabled { opacity: 0.6; cursor: default; }
 }
 
 :root[data-theme="dark"] .nav a.active {
+  background: rgba(76, 194, 255, 0.16);
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+
+.tab {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--secondary);
+  color: var(--ink);
+}
+
+.tab:hover:not(:disabled) {
+  background: var(--panel-strong);
+}
+
+.tab.active {
+  border-color: transparent;
+  background: rgba(0, 120, 212, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .tab.active {
   background: rgba(76, 194, 255, 0.16);
 }
 
